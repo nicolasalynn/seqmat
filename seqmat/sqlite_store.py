@@ -30,14 +30,13 @@ def get_genes_db_path(organism: Optional[str] = None) -> Optional[str]:
     return str(p) if p.exists() else None
 
 
-# Tried in order. The first two can use the indexes on gene_name / gene_id, so a
-# hit costs microseconds. The case-insensitive fallback scans the whole table
-# (tens of ms on hg38), so it only runs when the exact lookups miss.
-_LOOKUPS = (
-    "SELECT data FROM genes WHERE gene_name = ? LIMIT 1",
-    "SELECT data FROM genes WHERE gene_id = ? LIMIT 1",
-    "SELECT data FROM genes WHERE gene_name = ? COLLATE NOCASE LIMIT 1",
-)
+# Exact lookups can use the indexes on gene_name / gene_id (microseconds). The
+# case-insensitive fallback scans the whole table (tens of ms on hg38), so we first
+# try the casings symbols normally have: as given, HUMAN-style upper, Mouse-style
+# capitalized.
+_BY_NAME = "SELECT data FROM genes WHERE gene_name = ? LIMIT 1"
+_BY_ID = "SELECT data FROM genes WHERE gene_id = ? LIMIT 1"
+_BY_NAME_NOCASE = "SELECT data FROM genes WHERE gene_name = ? COLLATE NOCASE LIMIT 1"
 
 
 def load_gene_from_sqlite(gene_name: str, organism: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -50,9 +49,11 @@ def load_gene_from_sqlite(gene_name: str, organism: Optional[str] = None) -> Opt
     if not db_path:
         return None
     key = gene_name.strip()
+    attempts = [(_BY_NAME, k) for k in dict.fromkeys((key, key.upper(), key.capitalize()))]
+    attempts += [(_BY_ID, key), (_BY_NAME_NOCASE, key)]
     with closing(sqlite3.connect(db_path)) as conn:
-        for sql in _LOOKUPS:
-            row = conn.execute(sql, (key,)).fetchone()
+        for sql, value in attempts:
+            row = conn.execute(sql, (value,)).fetchone()
             if row is not None:
                 return pickle.loads(row[0])
     return None
