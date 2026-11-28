@@ -13,7 +13,7 @@ from pathlib import Path
 repo_root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(repo_root))
 
-from seqmat.utils import convert_conservation_pkl_to_db
+from seqmat.conservation import convert_conservation_pkl_to_db
 
 
 def main():

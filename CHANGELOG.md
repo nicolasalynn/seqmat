@@ -6,6 +6,17 @@ All notable changes to **SeqMat** are documented here. The format follows
 
 ## [Unreleased]
 
+### Removed
+- LMDB backend (`seqmat build-lmdb`, `build_lmdb`, `gene_lmdb_*` config keys, `[lmdb]` extra) and the
+  per-gene `.pkl` fallback in `Gene.get`. `genes.db` is the only gene store.
+- `seqmat.utils` re-export shim — import from `seqmat`, `seqmat.download`, `seqmat.gtf`,
+  `seqmat.conservation`, `seqmat.data_setup` or `seqmat.discovery` instead.
+  `test_installation` moved to `seqmat.cli`; `generate_random_sequence` dropped.
+- `seqmat._io`, `split_fasta`, per-chromosome FASTA (`CHROM_SOURCE`) lookup,
+  `write_location_index_from_rows`, `list_supported_organisms`, `get_directory_config`.
+- `seqmat setup` no longer appends `SEQMAT_DATA_DIR` to your shell rc file.
+- `requests` and `tqdm` dependencies (downloads use `urllib`).
+
 ## [1.5.1] — 2026-05-15
 
 ### Fixed

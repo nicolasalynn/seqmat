@@ -227,8 +227,6 @@ class Transcript:
         if fasta_path is None:
             config = get_organism_config(self.organism)
             fasta_path = config.get("fasta_full_genome") or config.get("fasta")
-            if fasta_path is None:
-                fasta_path = config.get("CHROM_SOURCE") and (Path(config["CHROM_SOURCE"]) / f"chr{self.chrm}.fasta")
             fasta_path = Path(fasta_path) if fasta_path else None
             if not fasta_path or not fasta_path.exists():
                 raise ValueError(
@@ -239,6 +237,13 @@ class Transcript:
         with_chr = f"chr{raw_chr}"
         contigs = [with_chr, raw_chr] if with_chr != raw_chr else [with_chr]
         return Path(fasta_path), contigs
+
+    def _region(self, upstream: int, downstream: int,
+                region_start: Optional[int], region_end: Optional[int]) -> Tuple[int, int]:
+        """(start, end) to read: explicit region bounds win, else transcript span plus flanks."""
+        start = region_start if region_start is not None else max(1, self.transcript_lower - upstream)
+        end = region_end if region_end is not None else self.transcript_upper + downstream
+        return start, end
 
     def _assemble_mature_from_fasta(self) -> SeqMat:
         """Fetch exons directly from FASTA and assemble mature mRNA (skips pre-mRNA)."""
@@ -277,12 +282,7 @@ class Transcript:
     ) -> Dict[str, Any]:
         """Pre-mRNA sequence from the single full-genome FASTA (e.g. hg38.fa). Optional upstream/downstream."""
         fasta_path, contigs_to_try = self._resolve_fasta_path(fasta_path)
-        if region_start is not None or region_end is not None:
-            start = region_start if region_start is not None else max(1, self.transcript_lower - upstream)
-            end = region_end if region_end is not None else (self.transcript_upper + downstream)
-        else:
-            start = max(1, self.transcript_lower - upstream)
-            end = self.transcript_upper + downstream
+        start, end = self._region(upstream, downstream, region_start, region_end)
         last_err = None
         for contig in contigs_to_try:
             try:
@@ -316,15 +316,8 @@ class Transcript:
             )
             pre_mrna = SeqMat(**seq_data)
         except Exception:
-            if region_start is not None or region_end is not None:
-                lo = region_start if region_start is not None else max(1, self.transcript_lower - upstream)
-                hi = region_end if region_end is not None else (self.transcript_upper + downstream)
-            else:
-                lo = max(1, self.transcript_lower - upstream)
-                hi = self.transcript_upper + downstream
-            length = hi - lo + 1
-            indices = np.arange(lo, lo + length)
-            pre_mrna = SeqMat("N" * length, indices=indices)
+            lo, hi = self._region(upstream, downstream, region_start, region_end)
+            pre_mrna = SeqMat("N" * (hi - lo + 1), indices=np.arange(lo, hi + 1))
         if self.rev:
             pre_mrna.reverse_complement()
         self.pre_mrna = pre_mrna

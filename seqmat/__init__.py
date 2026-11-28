@@ -20,9 +20,6 @@ from .config import (
     save_config,
 )
 
-# Optional LMDB backend
-from .lmdb_store import build_lmdb
-
 # Position → gene lookup
 from .locator import build_location_index, gene_names_at_position
 
@@ -39,7 +36,6 @@ from .discovery import (
     get_organism_info,
     list_available_organisms,
     list_gene_biotypes,
-    list_supported_organisms,
     print_data_summary,
     search_genes,
 )
@@ -62,13 +58,11 @@ __all__ = [
     # Setup
     "setup_genomics_data", "set_fasta_path",
     # Discovery
-    "list_available_organisms", "list_supported_organisms", "get_organism_info",
+    "list_available_organisms", "get_organism_info",
     "list_gene_biotypes", "count_genes", "get_gene_list", "get_all_genes",
     "data_summary", "print_data_summary", "search_genes", "available_genes",
     # Position lookup
     "gene_names_at_position", "build_location_index",
-    # LMDB
-    "build_lmdb",
     # Errors
     "SeqMatError", "GeneNotFoundError", "OrganismNotConfiguredError",
     "DataUnavailableError", "PrebuiltDataUnavailableError",

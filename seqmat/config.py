@@ -77,12 +77,6 @@ DEFAULT_ORGANISM_DATA = {
 
 DEFAULT_SETTINGS = {
     'default_organism': 'hg38',
-    'directory_structure': {
-        'chromosomes': 'chromosomes',
-        'annotations': 'annotations'
-    },
-    'gene_lmdb_path': None,
-    'gene_lmdb_local_staging': False,
     'prebuilt_data_base_url': None,
 }
 
@@ -118,7 +112,7 @@ def get_default_organism() -> str:
     config = load_config()
     return config.get('default_organism', DEFAULT_SETTINGS['default_organism'])
 
-NON_ORGANISM_KEYS = {"default_organism", "directory_structure", "gene_lmdb_path", "gene_lmdb_local_staging", "prebuilt_data_base_url"}
+NON_ORGANISM_KEYS = {"default_organism", "prebuilt_data_base_url"}
 
 
 def get_available_organisms() -> List[str]:
@@ -163,7 +157,6 @@ def _organism_config_from_data_base(organism: str, base: Path) -> Dict[str, Path
     config = {
         "BASE": org_path,
         "MRNA_PATH": org_path,
-        "CHROM_SOURCE": org_path,
         "genes_db": org_path / "genes.db",
         "MISSPLICING_PATH": org_path / "missplicing",
         "ONCOSPLICE_PATH": org_path / "oncosplice",
@@ -196,11 +189,6 @@ def get_organism_config(organism: Optional[str] = None) -> Dict[str, Path]:
         if base_or_mrna is not None:
             out["genes_db"] = Path(base_or_mrna) / "genes.db"
     return out
-
-def get_directory_config() -> Dict[str, str]:
-    """Return directory_structure (e.g. chromosomes, annotations folder names)."""
-    config = load_config()
-    return config.get('directory_structure', DEFAULT_SETTINGS['directory_structure'])
 
 def get_data_dir() -> Path:
     """Return user data directory for seqmat (platformdirs)."""

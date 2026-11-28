@@ -203,33 +203,3 @@ def gene_names_at_position(
     """Fast name-only lookup: gene names overlapping a point or range. No BLOB load."""
     return _get_index(organism).query_names(chrm, pos)
 
-
-def write_location_index_from_rows(
-    organism_dir: Path, rows: List[Tuple[str, int, int, str]]
-) -> Path:
-    """Write a location index directly from rows, without scanning genes.db.
-
-    Used by the GTF build path so a fresh setup gets the sidecar for free.
-
-    Each row is ``(chrm, gene_start, gene_end, gene_name)``.
-    """
-    per_chrm: Dict[str, List[Tuple[int, int, str]]] = {}
-    for chrm, start, end, name in rows:
-        if chrm is None or start is None or end is None or name is None:
-            continue
-        if start > end:
-            start, end = end, start
-        per_chrm.setdefault(_normalize_chrm(str(chrm)), []).append(
-            (int(start), int(end), str(name))
-        )
-    by_chrm: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
-    for c, rs in per_chrm.items():
-        rs.sort(key=lambda r: r[0])
-        starts = np.fromiter((r[0] for r in rs), dtype=np.int64, count=len(rs))
-        ends = np.fromiter((r[1] for r in rs), dtype=np.int64, count=len(rs))
-        names = np.array([r[2] for r in rs], dtype=object)
-        by_chrm[c] = (starts, ends, names)
-    index = _LocationIndex(by_chrm)
-    out = Path(organism_dir) / "gene_locations.npz"
-    index.save(out)
-    return out

@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
-from .config import get_available_organisms, get_organism_config, load_config
+from .config import get_available_organisms, get_organism_config
 from .sqlite_store import get_genes_db_path
 
 _log = logging.getLogger(__name__)
@@ -24,11 +24,6 @@ _log = logging.getLogger(__name__)
 
 def list_available_organisms() -> List[str]:
     """Organism IDs that are currently configured/installed."""
-    return get_available_organisms()
-
-
-def list_supported_organisms() -> List[str]:
-    """Alias of :func:`list_available_organisms` (kept for back-compat)."""
     return get_available_organisms()
 
 
@@ -212,12 +207,6 @@ def get_organism_info(organism: str) -> Dict[str, Any]:
         info["data_available"]["biotypes"] = sorted(counts.keys())
         info["data_available"]["gene_counts"] = counts
 
-    chrom_path = config.get("CHROM_SOURCE")
-    if chrom_path and Path(chrom_path).exists():
-        chrom_files = list(Path(chrom_path).glob("*.fasta"))
-        if chrom_files:
-            info["data_available"]["chromosomes"] = [f.stem for f in chrom_files]
-
     return info
 
 
@@ -278,10 +267,6 @@ def print_data_summary() -> None:
             print("  Gene types:")
             for biotype, count in sorted(data_avail["gene_counts"].items()):
                 print(f"    {biotype}: {count:,}")
-        if "chromosomes" in data_avail:
-            chroms = data_avail["chromosomes"]
-            preview = ", ".join(sorted(chroms)[:5]) + ("..." if len(chroms) > 5 else "")
-            print(f"  Chromosomes ({len(chroms)}): {preview}")
         print("  Paths:")
         for path_name, path_value in info["paths"].items():
             ok = "✓" if Path(path_value).exists() else "✗"
@@ -291,7 +276,6 @@ def print_data_summary() -> None:
 
 __all__ = [
     "list_available_organisms",
-    "list_supported_organisms",
     "list_gene_biotypes",
     "count_genes",
     "get_gene_list",

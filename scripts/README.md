@@ -27,19 +27,6 @@ See repo README (Data Setup) for S3 bucket setup: public read, restricted upload
 
 ---
 
-## copy_mm39_conservation_from_old_bucket.sh
-
-One-time copy of mm39 conservation from the old bucket to the new one.
-
-```bash
-./scripts/copy_mm39_conservation_from_old_bucket.sh [NEW_BUCKET]
-# Default NEW_BUCKET is seqmat-prebuilt-public. Requires read on old bucket, write on new.
-```
-
-If the object is at a different key on the old bucket, edit `KEY` in the script.
-
----
-
 ## convert_conservation_to_db.py
 
 Convert `conservation.pkl` to `conservation.db` (SQLite, same pattern as genes.db).

@@ -66,7 +66,7 @@ pip install seqmat
 seqmat setup                                    # one-time: downloads hg38 genes.db + FASTA (~4 GB)
 ```
 
-`seqmat setup` appends `SEQMAT_DATA_DIR` and `SEQMAT_DEFAULT_ORGANISM` to your shell rc so the data is found automatically next session. Mouse: `seqmat setup --organism mm39`.
+`seqmat setup` records the data paths in `config.json` so the data is found automatically next session. Mouse: `seqmat setup --organism mm39`.
 
 If you only want `SeqMat` for in-memory sequence work, you can skip `seqmat setup` — `Gene` and `Transcript` are the only objects that need the gene database.
 
@@ -221,7 +221,7 @@ Full API reference (auto-generated from docstrings): [nicolasalynn.github.io/seq
 
 ## Requirements
 
-Python ≥ 3.10. Core deps: `numpy`, `pandas`, `pyarrow`, `pysam`, `requests`, `tqdm`, `platformdirs`. Optional: `lmdb` for faster gene loading on large workloads (`pip install seqmat[lmdb]`).
+Python ≥ 3.10. Core deps: `numpy`, `pandas`, `pyarrow`, `pysam`, `platformdirs`.
 
 ## A note on indexing
 

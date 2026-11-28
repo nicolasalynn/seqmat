@@ -6,7 +6,6 @@ This script demonstrates the new data inspection utilities in SeqMat.
 """
 
 from seqmat import (
-    list_supported_organisms,
     list_available_organisms, 
     get_organism_info,
     list_gene_biotypes,
@@ -20,10 +19,6 @@ from seqmat import (
 def basic_organism_info():
     """Demonstrate basic organism information retrieval"""
     print("=== Basic Organism Information ===")
-    
-    # Check what organisms are supported
-    supported = list_supported_organisms()
-    print(f"Supported organisms: {supported}")
     
     # Check what's actually configured
     available = list_available_organisms()
@@ -75,12 +70,6 @@ def explore_organism_data():
         for biotype, count in sorted(gene_counts.items()):
             percentage = (count / total_genes) * 100
             print(f"     {biotype}: {count:,} genes ({percentage:.1f}%)")
-    
-    # Show chromosome data
-    if "chromosomes" in data_avail:
-        chroms = data_avail["chromosomes"]
-        print(f"✅ Chromosomes: {len(chroms)} available")
-        print(f"   Available: {', '.join(sorted(chroms)[:10])}{'...' if len(chroms) > 10 else ''}")
     
     print()
 
@@ -179,10 +168,7 @@ def data_exploration_workflow():
     print("=== Complete Data Exploration Workflow ===")
     
     print("Step 1: Check organism support")
-    supported = list_supported_organisms()
     available = list_available_organisms()
-    
-    print(f"  Supported: {supported}")
     print(f"  Configured: {available}")
     
     if not available:

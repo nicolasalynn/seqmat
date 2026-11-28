@@ -18,13 +18,6 @@ from .config import get_organism_config
 
 Mutation = Tuple[int, str, str]
 
-# Byte lookup table for complement: A<->T, C<->G, everything else identity
-_COMPLEMENT_LUT = np.arange(256, dtype=np.uint8)
-_COMPLEMENT_LUT[ord('A')] = ord('T')
-_COMPLEMENT_LUT[ord('T')] = ord('A')
-_COMPLEMENT_LUT[ord('C')] = ord('G')
-_COMPLEMENT_LUT[ord('G')] = ord('C')
-
 # Fast path for bulk byte complement (used by complement / reverse_complement).
 # Handles upper and lower case + the '-' sentinel for inserted bases.
 _BYTES_COMPLEMENT = bytes.maketrans(b"ACGTacgtNn", b"TGCAtgcaNn")
@@ -35,11 +28,6 @@ def _fetch_fasta_region(fasta_path: str, chrom: str, start: int, end: int) -> st
     """Cached FASTA region fetch. start is 1-based, end is inclusive."""
     with pysam.FastaFile(fasta_path) as fasta:
         return fasta.fetch(chrom, start - 1, end).upper()
-
-
-def contains(array: Union[np.ndarray, List], value: Any) -> bool:
-    """Return whether value is in array or list."""
-    return value in array
 
 
 @dataclass(slots=True)
@@ -164,17 +152,9 @@ class SeqMat:
             # Prefer single full-genome FASTA (no per-chromosome split needed)
             source_fasta = config.get('fasta_full_genome') or config.get('fasta')
             if source_fasta is None:
-                # Fall back to per-chromosome files for backward compatibility
-                chrom_source = config.get('CHROM_SOURCE')
-                if chrom_source:
-                    chrom_path = Path(chrom_source)
-                    chrom_file = chrom_path / f"{chrom}.fasta"
-                    if chrom_file.exists():
-                        source_fasta = chrom_file
-            if source_fasta is None:
                 raise ValueError(
-                    f"No FASTA configured for genome '{genome}'. Set 'fasta_full_genome' or 'fasta' in config, "
-                    f"or provide per-chromosome files in CHROM_SOURCE. Run setup_genomics_data() or set_fasta_path()."
+                    f"No FASTA configured for genome '{genome}'. Set 'fasta_full_genome' or 'fasta' in config. "
+                    f"Run setup_genomics_data() or set_fasta_path()."
                 )
 
         seq = _fetch_fasta_region(str(source_fasta), chrom, start, end)
@@ -484,9 +464,7 @@ class SeqMat:
                 self.mutations.extend(rec for rec, ok in zip(snp_records, applied) if ok)
 
             for (pos, ref, alt, typ), rec in zip(other, other_records):
-                if typ == 'snp':
-                    self._substitute(pos, ref, alt, permissive_ref)
-                elif typ == 'ins':
+                if typ == 'ins':
                     self._insert(pos, alt)
                 elif typ == 'del':
                     self._delete(pos, ref)
@@ -553,20 +531,6 @@ class SeqMat:
         applied[present] = True
         return applied
 
-    def _substitute(self, pos: int, ref: str, alt: str, permissive: bool) -> None:
-        """Apply a substitution mutation."""
-        arr_idx = self.seq_array['index']
-        i = int(np.searchsorted(arr_idx, pos, side='left'))
-        if i >= len(arr_idx) or arr_idx[i] != pos:
-            return
-        rbytes = np.array(list(ref), dtype='S1')
-        if not permissive and not np.array_equal(self.seq_array["ref"][i : i + len(rbytes)], rbytes):
-            raise ValueError(
-                f"Ref mismatch @{pos}. Use apply_mutations(..., permissive_ref=True) to skip reference validation."
-            )
-        self.seq_array['nt'][i:i+len(rbytes)] = np.array(list(alt), dtype='S1')
-        self.seq_array['mut_type'][i] = b'snp'
-
     def _insert(self, pos: int, seq: str) -> None:
         """Apply an insertion mutation."""
         subid = len(self.insertions[pos]) + 1
@@ -593,11 +557,6 @@ class SeqMat:
             mask = (self.seq_array['index'] == pos + i) & (self.seq_array['subidx'] == 0)
             self.seq_array['valid'][mask] = False
             self.seq_array['mut_type'][mask] = b'del'
-
-    @staticmethod
-    def _complement_nt(nt_field: np.ndarray) -> np.ndarray:
-        """Complement nucleotide bytes via single-pass LUT (A<->T, C<->G)."""
-        return _COMPLEMENT_LUT[nt_field.view(np.uint8)].view('S1')
 
     def _complement_in_place(self) -> None:
         """Complement ``nt`` (and ``ref``) in place using ``bytes.translate``.
@@ -777,13 +736,7 @@ class SeqMat:
 
         # Save DataFrame separately if present (fast columnar)
         if self.predicted_splicing is not None:
-            ppath = path.with_suffix(".parquet")
-            # Use pandas fast parquet writer if available
-            try:
-                self.predicted_splicing.to_parquet(ppath, index=False)
-            except Exception:
-                # Feather as fallback
-                self.predicted_splicing.reset_index(drop=True).to_feather(ppath.with_suffix(".feather"))
+            self.predicted_splicing.to_parquet(path.with_suffix(".parquet"), index=False)
 
         return path
 
@@ -798,37 +751,19 @@ class SeqMat:
         if path.suffix.lower() != ".npz":
             path = path.with_suffix(".npz")
 
-        with np.load(path, allow_pickle=True) as z:
-            seq_array = z["seq_array"]
-            meta = z["meta"].item() if isinstance(z["meta"], np.ndarray) else z["meta"]
-            notes = z["notes"].item() if isinstance(z["notes"], np.ndarray) else z["notes"]
-
-            # Containers
-            ins_obj = z["insertions"].item() if isinstance(z["insertions"], np.ndarray) else z["insertions"]
-            mut_list = z["mutations"].tolist() if hasattr(z["mutations"], "tolist") else z["mutations"]
-            mutated_positions = set(map(int, z["mutated_positions"].tolist()))
-
         # Build a blank instance and populate directly to avoid recomputing arrays
         obj = object.__new__(cls)
-        # Metadata
+        with np.load(path, allow_pickle=True) as z:
+            meta = z["meta"].item()
+            obj.seq_array = z["seq_array"]
+            obj.notes = z["notes"].item()
+            obj.insertions = defaultdict(list, z["insertions"].item())
+            obj.mutations = z["mutations"].tolist()
+            obj.mutated_positions = set(z["mutated_positions"].tolist())
         obj.name = meta.get("name", "wild_type")
         obj.version = meta.get("version", "1.0")
         obj.source = meta.get("source", "Unknown")
-        obj.notes = notes if isinstance(notes, dict) else dict(notes)
         obj.rev = bool(meta.get("rev", False))
         obj.predicted_splicing = None
-
-        # Core storage
-        obj.seq_array = seq_array
-        # Ensure types
-        from collections import defaultdict
-        dl = defaultdict(list)
-        dl.update(ins_obj if isinstance(ins_obj, dict) else dict(ins_obj))
-        obj.insertions = dl
-        obj.mutations = list(mut_list) if isinstance(mut_list, (list, tuple)) else []
-        obj.mutated_positions = mutated_positions
         obj._cow = False
-
-        # Keep slots that are not persisted explicitly in a clean state
-        # (no additional refresh needed; seq_array already contains nt/ref/valid/mut_type)
         return obj
