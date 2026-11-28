@@ -6,6 +6,51 @@ All notable changes to **SeqMat** are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed — results may change (please read)
+- **Minus-strand sequences.** `reverse_complement()` reversed the stored reference without
+  complementing it. Any indel applied to a minus-strand `SeqMat` then marked almost every base as a
+  SNP (`mutated_positions`, `mut_type`), and `reference_seq` / `alignment()` were wrong. `complement()`
+  and `reverse_complement()` now complement `ref` as well.
+- **VCF-style insertions** (`(pos, "T", "TGG")`) were placed one base too far right. They now match the
+  SeqMat form `(pos, "-", "GG")` (insert after `pos`).
+- **Deletions are reference-checked** like SNPs (`permissive_ref=False` by default). A deletion whose `ref`
+  did not match the sequence used to be applied silently. Validation happens before any write, so a failing
+  batch leaves the sequence untouched.
+- **Primary transcript.** The GTF parser kept only the last `tag` attribute per line, so the shipped hg38
+  `genes.db` flags a primary transcript for only 869 of 20,073 protein-coding genes; `Gene.transcript()`
+  fell back to the first protein-coding transcript ID (e.g. not MANE Select for BRCA1). The parser now keeps
+  all tags, and `Gene.primary_transcript` falls back to `MANE_Select`, then `Ensembl_canonical` tags, which
+  fixes existing `genes.db` files too.
+- **TIS/TTS** were dropped when the CDS started exactly at an exon acceptor or ended exactly at a donor, so
+  the transcript looked non-coding. The shipped hg38 `genes.db` has 1,044 protein-coding transcripts without
+  TIS/TTS (some MANE Select, e.g. CSDE1), which is what this bug produces. Needs a `genes.db` rebuild.
+
+### Fixed
+- `save_seqmat()` always failed (NumPy appended `.npz` to the temp file name); `read_seqmat()` now restores
+  `predicted_splicing`.
+- `mut_type` was `'snp'` for inserted bases and lost `'del'` for deleted ones after indel batches.
+- `SeqMat == SeqMat` raised `ValueError`; `seq[np.int64(5)]` raised `TypeError`.
+- `Transcript` no longer falls back to chromosome `"17"` when `chrm` is empty, and logs a warning when it
+  substitutes an all-N pre-mRNA because the FASTA could not be read.
+- `Gene.get` raises `DataUnavailableError` (not `GeneNotFoundError`) when `genes.db` is missing; corrupt
+  databases raise instead of looking like "gene not found".
+- `list_available_organisms()` / `seqmat organisms` / `seqmat summary` reported hg38 and mm39 as configured
+  on a fresh install. New `seqmat.config.get_configured_organisms()`.
+- `available_genes()` defaulted to `hg38` instead of the configured default organism.
+- `seqmat test` complemented its test sequence in place before checking a mutation.
+- Downloads go to a `.part` file first (an interrupted download no longer passes as complete under
+  `--pickup`), have a 60 s timeout, and `.gz` suffixes are removed with `removesuffix`, not `rstrip`.
+- `genes.db` and `gene_locations.npz` are written atomically; the sidecar is rebuilt when `genes.db` is newer
+  and stores names without pickle.
+- `from_fasta*` honour a caller-supplied `name` and handle reads truncated at contig ends.
+
+### Changed (performance)
+- Gene lookup by name uses the `genes.db` indexes: ~0.02 ms instead of ~47 ms per lookup on hg38.
+- SNP-only batches on minus-strand sequences no longer reverse-complement the array twice (~3x faster).
+- Indel batches insert all new bases with one `np.insert` (~2x faster for 50 indels on 50 kb).
+- `reverse_complement` (one slab copy, ~1.5-2x) and `remove_regions` (one boolean index, ~12x on 1 Mb).
+- GTF build drops unused feature rows before parsing attributes.
+
 ### Removed
 - LMDB backend (`seqmat build-lmdb`, `build_lmdb`, `gene_lmdb_*` config keys, `[lmdb]` extra) and the
   per-gene `.pkl` fallback in `Gene.get`. `genes.db` is the only gene store.

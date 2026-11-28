@@ -116,8 +116,8 @@ Backed by a per-chromosome sorted NumPy index persisted as a sidecar `gene_locat
 ### Loading from FASTA
 
 ```python
-seq = SeqMat.from_fasta_file("chr12.fasta", "chr12", start=25398284, end=25398384)
-seq.apply_mutations([(25398290, "G", "A")])     # G12D, a common KRAS variant
+seq = SeqMat.from_fasta_file("hg38.fa", "chr12", start=25_245_300, end=25_245_400)
+seq.apply_mutations([(25_245_350, "C", "T")])   # KRAS G12D (c.35G>A; alleles are always + strand)
 ```
 
 ## Performance

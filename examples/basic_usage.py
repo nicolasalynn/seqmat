@@ -33,16 +33,16 @@ def mutation_examples():
     print(f"Original: {seq.seq}")
     
     # Single nucleotide polymorphism
-    seq.apply_mutations((5, "T", "A"))
-    print(f"After SNP (T->A at pos 5): {seq.seq}")
+    seq.apply_mutations((5, "A", "T"))
+    print(f"After SNP (A->T at pos 5): {seq.seq}")
     
     # Insertion
     seq.apply_mutations((8, "-", "GGG"))
     print(f"After insertion (GGG at pos 8): {seq.seq}")
     
     # Deletion
-    seq.apply_mutations((3, "GA", "-"))
-    print(f"After deletion (GA at pos 3): {seq.seq}")
+    seq.apply_mutations((3, "CG", "-"))
+    print(f"After deletion (CG at pos 3-4): {seq.seq}")
     
     print(f"Total mutations applied: {len(seq.mutations)}")
     print(f"Modified positions: {sorted(seq.mutated_positions)}")
@@ -56,7 +56,7 @@ def sequence_transformations():
     print(f"Original:     {seq.seq}")
     
     # Complement
-    comp = seq.complement()
+    comp = seq.complement(copy=True)  # default is in place!
     print(f"Complement:   {comp.seq}")
     
     # Reverse complement
@@ -113,7 +113,7 @@ def advanced_mutations():
     mutations = [
         (2, "T", "A"),      # SNP
         (6, "-", "AAA"),    # Insertion
-        (10, "CGA", "-"),   # Deletion
+        (11, "CGA", "-"),   # Deletion (positions 11-13)
         (14, "TC", "GG")    # Complex substitution
     ]
     
@@ -140,7 +140,7 @@ def export_operations():
     print("=== Export Operations ===")
     
     seq = SeqMat("ATCGATCGATCG", name="export_demo")
-    seq.apply_mutations([(5, "T", "A"), (8, "-", "GG")])
+    seq.apply_mutations([(5, "A", "T"), (8, "-", "GG")])
     
     # Export as FASTA
     fasta = seq.to_fasta(wrap=40)
