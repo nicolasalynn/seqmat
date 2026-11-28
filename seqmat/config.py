@@ -70,7 +70,7 @@ def get_prebuilt_data_base_url() -> str:
 # Ensembl release used for gene annotations. Change it in one place (or pass
 # --ensembl-release to scripts/publish_prebuilt.py); the release number ends up
 # in each prebuilt manifest.json via the GTF URL.
-ENSEMBL_RELEASE = {"hg38": 111, "mm39": 112}
+ENSEMBL_RELEASE = {"hg38": 116, "mm39": 116}
 
 _ENSEMBL_GTF = {
     "hg38": "https://ftp.ensembl.org/pub/release-{r}/gtf/homo_sapiens/Homo_sapiens.GRCh38.{r}.gtf.gz",
