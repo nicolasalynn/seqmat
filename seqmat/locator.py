@@ -14,7 +14,6 @@ The sidecar is built lazily on first query if missing, and is also produced by
 from __future__ import annotations
 
 import os
-import pickle
 import sqlite3
 import threading
 from pathlib import Path
@@ -23,6 +22,7 @@ from typing import Dict, List, Optional, Tuple, Union
 import numpy as np
 
 from .config import get_default_organism, get_organism_config
+from .genes_db import decode_blob
 
 
 PosArg = Union[int, Tuple[int, int], List[int]]
@@ -126,7 +126,7 @@ class _LocationIndex:
 
     @classmethod
     def build_from_db(cls, db_path: Path) -> "_LocationIndex":
-        """Scan genes.db, unpickle each BLOB, extract (chrm, gene_start, gene_end, identifier).
+        """Scan genes.db and extract (chrm, gene_start, gene_end, identifier) per gene.
 
         Identifier prefers ``gene_name``; falls back to ``gene_id`` when the name is empty
         (common for Ensembl lncRNAs/pseudogenes).
@@ -134,28 +134,32 @@ class _LocationIndex:
         if not db_path.exists():
             raise FileNotFoundError(f"genes.db not found at {db_path}")
         per_chrm: Dict[str, List[Tuple[int, int, str]]] = {}
+
+        def add(gene_name, gene_id, chrm, start, end) -> None:
+            if chrm is None or start is None or end is None:
+                return
+            ident = gene_name if (gene_name and str(gene_name).strip()) else gene_id
+            if not ident:
+                return
+            start, end = int(start), int(end)
+            if start > end:
+                start, end = end, start
+            per_chrm.setdefault(_normalize_chrm(str(chrm)), []).append((start, end, str(ident)))
+
         conn = sqlite3.connect(str(db_path))
         try:
-            cur = conn.execute("SELECT gene_name, gene_id, data FROM genes")
-            for gene_name, gene_id, blob in cur:
-                if blob is None:
-                    continue
-                try:
-                    data = pickle.loads(blob)
-                except Exception:
-                    continue
-                chrm = data.get("chrm")
-                start = data.get("gene_start")
-                end = data.get("gene_end")
-                if chrm is None or start is None or end is None:
-                    continue
-                ident = gene_name if (gene_name and str(gene_name).strip()) else gene_id
-                if not ident:
-                    continue
-                if start > end:
-                    start, end = end, start
-                key = _normalize_chrm(str(chrm))
-                per_chrm.setdefault(key, []).append((int(start), int(end), str(ident)))
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(genes)")}
+            if {"chrm", "gene_start", "gene_end"} <= cols:
+                # Format 2: coordinates are columns, no blob decoding at all.
+                for row in conn.execute("SELECT gene_name, gene_id, chrm, gene_start, gene_end FROM genes"):
+                    add(*row)
+            else:
+                # Format 1: coordinates only exist inside the pickled blob.
+                for gene_name, gene_id, blob in conn.execute("SELECT gene_name, gene_id, data FROM genes"):
+                    if blob is None:
+                        continue
+                    data = decode_blob(blob)
+                    add(gene_name, gene_id, data.get("chrm"), data.get("gene_start"), data.get("gene_end"))
         finally:
             conn.close()
 

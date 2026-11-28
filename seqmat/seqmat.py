@@ -5,6 +5,7 @@ import copy
 import logging
 import operator
 import os
+import threading
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -38,11 +39,36 @@ def _complement_str(s: str) -> str:
     return s.encode("ascii").translate(_BYTES_COMPLEMENT).decode("ascii")
 
 
+# Open FASTA handles, one per (file, process, thread). Opening is the expensive
+# part of a fetch: pysam parses the .fai (and, for bgzipped FASTAs, the .gzi block
+# index, ~1 MB for hg38) every time, while the fetch itself takes microseconds.
+# pysam handles must not be shared across threads or forked processes, hence the key.
+_FASTA_HANDLES: Dict[Tuple[str, int, int], "pysam.FastaFile"] = {}
+
+
+def _fasta_handle(fasta_path: str) -> "pysam.FastaFile":
+    key = (fasta_path, os.getpid(), threading.get_ident())
+    fa = _FASTA_HANDLES.get(key)
+    if fa is None:
+        fa = _FASTA_HANDLES[key] = pysam.FastaFile(fasta_path)
+    return fa
+
+
+def clear_fasta_cache() -> None:
+    """Close cached FASTA handles and forget cached regions (e.g. after replacing a FASTA)."""
+    for fa in _FASTA_HANDLES.values():
+        try:
+            fa.close()
+        except Exception:  # pragma: no cover - handle from another process/thread
+            pass
+    _FASTA_HANDLES.clear()
+    _fetch_fasta_region.cache_clear()
+
+
 @lru_cache(maxsize=8)
 def _fetch_fasta_region(fasta_path: str, chrom: str, start: int, end: int) -> str:
     """Cached FASTA region fetch. start is 1-based, end is inclusive."""
-    with pysam.FastaFile(fasta_path) as fasta:
-        return fasta.fetch(chrom, start - 1, end).upper()
+    return _fasta_handle(fasta_path).fetch(chrom, start - 1, end).upper()
 
 
 # eq=False: the generated __eq__ would compare numpy arrays inside a tuple and raise
@@ -105,10 +131,11 @@ class SeqMat:
         if len(indices) != L:
             raise ValueError(f"Indices length {len(indices)} != sequence length {L}")
 
-        # Structured dtype
+        # Structured dtype: 20 bytes per base. mut_type only ever holds
+        # b'', b'snp', b'ins' or b'del', so S3 (it was S10: 27 bytes per base).
         dtype = np.dtype([
             ('nt', 'S1'), ('index', np.int64), ('subidx', np.int16),
-            ('ref', 'S1'), ('cons', np.float32), ('mut_type', 'S10'), ('valid', bool)
+            ('ref', 'S1'), ('cons', np.float32), ('mut_type', 'S3'), ('valid', bool)
         ])
         arr = np.zeros(L, dtype=dtype)
         arr['nt'] = nts

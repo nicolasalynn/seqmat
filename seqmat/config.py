@@ -33,27 +33,37 @@ CONFIG_FILE = _resolve_config_file()
 DEFAULT_CONFIG_DIR = CONFIG_FILE.parent
 DEFAULT_DATA_DIR = Path(user_data_dir("seqmat", appauthor=False))
 
-# S3 bucket for prebuilt data (genes.db, FASTA). Used by default for pip installs (no rebuild).
-# Layout: {base}/{organism}/genes.db, {organism}/{organism}.fa.gz, etc.
-# Bucket region is eu-north-1; use that endpoint to avoid 301 redirect (which returns XML body, not data).
-# Override via env SEQMAT_PREBUILT_DATA_BASE_URL or config key "prebuilt_data_base_url".
-_PREBUILT_DATA_BASE_URL_DEFAULT = "https://seqmat-prebuilt-public.s3.eu-north-1.amazonaws.com"
+# Where prebuilt data (genes.db, FASTA, conservation) is downloaded from.
+# Layout under each base: {organism}/genes.db, {organism}/{organism}.fa.gz (+ .fai/.gzi
+# when bgzipped), {organism}/conservation.db, {organism}/manifest.json (sha256 sums).
+# Mirrors are tried in order; the S3 bucket is the legacy location (eu-north-1 endpoint
+# to avoid a 301 redirect whose body is XML, not data).
+# Override with env SEQMAT_PREBUILT_DATA_BASE_URL or config key "prebuilt_data_base_url".
+_PREBUILT_MIRRORS_DEFAULT = (
+    "https://huggingface.co/datasets/nicolasalynn/shared-assets/resolve/main/seqmat",
+    "https://seqmat-prebuilt-public.s3.eu-north-1.amazonaws.com",
+)
+_PREBUILT_DATA_BASE_URL_DEFAULT = _PREBUILT_MIRRORS_DEFAULT[0]
 
 
-def get_prebuilt_data_base_url() -> str:
-    """
-    Base URL for prebuilt data (genes.db, FASTA, conservation). Used for both
-    default pip-install downloads and build-from-sources conservation.
-    Resolution: SEQMAT_PREBUILT_DATA_BASE_URL env > config prebuilt_data_base_url > default (new bucket).
+def get_prebuilt_mirrors() -> List[str]:
+    """Base URLs to try for prebuilt data, in order.
+
+    An explicit override (env ``SEQMAT_PREBUILT_DATA_BASE_URL`` or config
+    ``prebuilt_data_base_url``) replaces the default mirror list entirely.
     """
     env = (os.environ.get("SEQMAT_PREBUILT_DATA_BASE_URL") or "").strip()
     if env:
-        return env.rstrip("/")
-    config = load_config()
-    url = (config.get("prebuilt_data_base_url") or "").strip()
+        return [env.rstrip("/")]
+    url = (load_config().get("prebuilt_data_base_url") or "").strip()
     if url:
-        return url.rstrip("/")
-    return _PREBUILT_DATA_BASE_URL_DEFAULT.rstrip("/")
+        return [url.rstrip("/")]
+    return [m.rstrip("/") for m in _PREBUILT_MIRRORS_DEFAULT]
+
+
+def get_prebuilt_data_base_url() -> str:
+    """First (preferred) prebuilt-data base URL. See :func:`get_prebuilt_mirrors`."""
+    return get_prebuilt_mirrors()[0]
 
 # Conservation for build-from-sources: use prebuilt bucket (same as default download).
 # get_prebuilt_data_base_url() + f"/{organism}/conservation.pkl" or .db in utils.
@@ -160,7 +170,9 @@ def _organism_config_from_data_base(organism: str, base: Path) -> Dict[str, Path
     if not org_path.exists():
         raise ValueError(f"Organism '{organism}' not found under {base}. Run setup_genomics_data() first.")
     # Fasta: single .fa file in organism dir (from setup)
-    fa_files = sorted(org_path.glob("*.fa"))  # sorted: glob order is filesystem-dependent
+    # Plain .fa first, then bgzipped .fa.gz (pysam reads both). sorted(): glob
+    # order is filesystem-dependent.
+    fa_files = sorted(org_path.glob("*.fa")) or sorted(org_path.glob("*.fa.gz"))
     config = {
         "BASE": org_path,
         "MRNA_PATH": org_path,

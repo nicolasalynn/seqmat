@@ -7,7 +7,7 @@ import pysam
 import pytest
 
 from seqmat import Transcript
-from seqmat.seqmat import _fetch_fasta_region
+from seqmat.seqmat import clear_fasta_cache
 
 COMP = str.maketrans("ACGT", "TGCA")
 
@@ -19,10 +19,10 @@ def genome(tmp_path):
     fa = tmp_path / "toy.fa"
     fa.write_text(">chr1\n" + "\n".join(seq[i:i + 60] for i in range(0, len(seq), 60)) + "\n")
     pysam.faidx(str(fa))
-    _fetch_fasta_region.cache_clear()
+    clear_fasta_cache()
     with patch("seqmat.transcript.get_organism_config", return_value={"fasta_full_genome": str(fa)}):
         yield seq
-    _fetch_fasta_region.cache_clear()
+    clear_fasta_cache()
 
 
 def _plus(seq):

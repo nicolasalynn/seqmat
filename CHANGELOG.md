@@ -6,6 +6,22 @@ All notable changes to **SeqMat** are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **genes.db format 2** (`seqmat.genes_db`): zlib-compressed JSON per gene instead of pickle,
+  conservation vectors as raw float32 in their own table, and `chrm`/`gene_start`/`gene_end`/`rev`
+  columns with a position index. hg38 shrinks from 602 MB to 315 MB (converted losslessly), the
+  locator index builds in 0.16 s instead of 2.1 s, and loading no longer unpickles downloaded data.
+  Format-1 files remain readable; `convert_legacy()` rewrites one. A `meta` table records the
+  format version and build details.
+- **Hugging Face mirror**: prebuilt data is fetched from `nicolasalynn/shared-assets` (dataset,
+  `seqmat/{organism}/`), falling back to the S3 bucket. New `seqmat.config.get_prebuilt_mirrors()`.
+- **Checksums**: when a mirror publishes `manifest.json`, every download is verified against its sha256
+  while it streams.
+- **bgzipped FASTA**: when the mirror ships `{organism}.fa.gz` with `.fai` and `.gzi`, it is kept
+  compressed (~0.9 GB instead of 3.1 GB for hg38) and read directly by pysam.
+- `scripts/publish_prebuilt.py`: builds all of the above from Ensembl/UCSC and uploads it.
+- `seqmat.seqmat.clear_fasta_cache()`.
+
 ### Fixed — results may change (please read)
 - **Minus-strand sequences.** `reverse_complement()` reversed the stored reference without
   complementing it. Any indel applied to a minus-strand `SeqMat` then marked almost every base as a
@@ -26,6 +42,7 @@ All notable changes to **SeqMat** are documented here. The format follows
   TIS/TTS (some MANE Select, e.g. CSDE1), which is what this bug produces. Needs a `genes.db` rebuild.
 
 ### Fixed
+- `protein_id` was always empty: Ensembl puts it on CDS rows, not the transcript row.
 - `save_seqmat()` always failed (NumPy appended `.npz` to the temp file name); `read_seqmat()` now restores
   `predicted_splicing`.
 - `mut_type` was `'snp'` for inserted bases and lost `'del'` for deleted ones after indel batches.
@@ -45,6 +62,10 @@ All notable changes to **SeqMat** are documented here. The format follows
 - `from_fasta*` honour a caller-supplied `name` and handle reads truncated at contig ends.
 
 ### Changed (performance)
+- FASTA handles are cached per (file, process, thread). Opening a bgzipped hg38 FASTA parses a ~1 MB
+  block index, which dominated per-exon fetches.
+- `SeqMat` records are 20 bytes per base instead of 27 (`mut_type` is `S3`, not `S10`); copies,
+  reverse-complement and splicing move 26% less memory.
 - Gene lookup by name uses the `genes.db` indexes: ~0.02 ms instead of ~47 ms per lookup on hg38.
 - SNP-only batches on minus-strand sequences no longer reverse-complement the array twice (~3x faster).
 - Indel batches insert all new bases with one `np.insert` (~2x faster for 50 indels on 50 kb).

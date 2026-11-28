@@ -190,7 +190,7 @@ seqmat count  --organism hg38
 
 ## Data setup
 
-By default `seqmat setup` downloads prebuilt `genes.db` and FASTA from the SeqMat S3 bucket. To regenerate `genes.db` from a specific Ensembl release or a custom GTF:
+By default `seqmat setup` downloads prebuilt `genes.db` and a bgzipped FASTA from Hugging Face (`nicolasalynn/shared-assets`, with the old S3 bucket as fallback), verifying sha256 checksums. To regenerate `genes.db` from a specific Ensembl release or a custom GTF:
 
 ```bash
 seqmat setup --organism hg38 --build-from-sources

@@ -1,18 +1,18 @@
 """SQLite backend for gene data loading.
 
-Setup writes ``genes.db`` in the organism directory (or downloads it from S3).
-It has one row per gene: ``(gene_name, gene_id, biotype, data)``, where ``data``
-is the pickled gene dict, with indexes on ``gene_name`` and ``gene_id``.
+Setup writes ``genes.db`` in the organism directory (or downloads it).
+See :mod:`seqmat.genes_db` for the file format; both format 1 (pickled blobs)
+and format 2 (JSON + float32 conservation table) are readable.
 """
 from __future__ import annotations
 
-import pickle
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from .config import get_default_organism, get_organism_config
+from .genes_db import attach_conservation, decode_blob, has_conservation_table
 
 
 def get_genes_db_path(organism: Optional[str] = None) -> Optional[str]:
@@ -55,5 +55,8 @@ def load_gene_from_sqlite(gene_name: str, organism: Optional[str] = None) -> Opt
         for sql, value in attempts:
             row = conn.execute(sql, (value,)).fetchone()
             if row is not None:
-                return pickle.loads(row[0])
+                gene = decode_blob(row[0])
+                if has_conservation_table(conn):
+                    attach_conservation(conn, gene)
+                return gene
     return None

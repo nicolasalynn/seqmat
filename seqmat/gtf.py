@@ -9,16 +9,15 @@ Reading uses pandas rather than ``gtfparse`` so we can stay on ``pyarrow>=15`` a
 from __future__ import annotations
 
 import logging
-import os
-import pickle
 import re
-import sqlite3
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Tuple, Union
 
 if TYPE_CHECKING:
     import pandas as pd
+
+from .genes_db import GenesDBWriter
 
 _log = logging.getLogger(__name__)
 
@@ -156,7 +155,8 @@ def process_transcript(
         data.update({
             "TIS": tis,
             "TTS": tts,
-            "protein_id": transcript["protein_id"] if "protein_id" in transcript and pd.notna(transcript["protein_id"]) else None,
+            # Ensembl puts protein_id on CDS rows only, never on the transcript row.
+            "protein_id": next((p for p in cds_df.get("protein_id", []) if isinstance(p, str) and p), None),
         })
 
     if cons_data and transcript["transcript_id"] in cons_data:
@@ -171,8 +171,8 @@ def process_transcript(
     return data
 
 
-def _iter_gene_rows(chunk_df: "pd.DataFrame", cons_data: Optional[Dict], gtex_df: "pd.DataFrame") -> Iterator[Tuple[str, str, str, bytes]]:
-    """Yield ``(gene_name, gene_id, biotype, pickled gene dict)`` rows for genes.db."""
+def _iter_genes(chunk_df: "pd.DataFrame", cons_data: Optional[Dict], gtex_df: "pd.DataFrame") -> Iterator[Dict[str, Any]]:
+    """Yield one gene dict per gene in ``chunk_df`` (see :mod:`seqmat.genes_db` for storage)."""
     pd = _get_pd()
     for gene_id, gene_df in chunk_df.groupby("gene_id"):
         biotype = gene_df["gene_biotype"].unique().tolist()
@@ -212,12 +212,12 @@ def _iter_gene_rows(chunk_df: "pd.DataFrame", cons_data: Optional[Dict], gtex_df
                 gene_data["tissue_expression"] = tissue_expr.squeeze().to_dict()
         except Exception:
             pass
-        yield gene_data["gene_name"], gene_data["gene_id"], gene_data["biotype"], pickle.dumps(gene_data)
+        yield gene_data
 
 
-def _process_gene_chunk(args: Tuple[Any, Optional[Dict], Any]) -> List[Tuple[str, str, str, bytes]]:
-    """Process-pool worker: materialize one chunk's rows (generators don't pickle)."""
-    return list(_iter_gene_rows(*args))
+def _process_gene_chunk(args: Tuple[Any, Optional[Dict], Any]) -> List[Dict[str, Any]]:
+    """Process-pool worker: materialize one chunk's genes (generators don't pickle)."""
+    return list(_iter_genes(*args))
 
 
 def retrieve_and_parse_ensembl_annotations(
@@ -260,37 +260,26 @@ def retrieve_and_parse_ensembl_annotations(
     _log.info("Processing %d genes (n_jobs=%d)", unique_genes, n_jobs)
 
     genes_db = local_path / "genes.db"
-    # Build into a temp file and rename at the end: a crash mid-build no longer
-    # leaves you with no genes.db (or a half-written one that looks valid).
-    tmp_db = local_path / "genes.db.tmp"
-    if tmp_db.exists():
-        tmp_db.unlink()
-    conn = sqlite3.connect(str(tmp_db))
-    conn.execute("CREATE TABLE genes (gene_name TEXT, gene_id TEXT, biotype TEXT, data BLOB)")
-    conn.execute("CREATE INDEX idx_genes_name ON genes(gene_name)")
-    conn.execute("CREATE INDEX idx_genes_id ON genes(gene_id)")
-    insert_sql = "INSERT INTO genes (gene_name, gene_id, biotype, data) VALUES (?, ?, ?, ?)"
-    if n_jobs > 1:
-        gene_ids = annotations["gene_id"].unique()
-        n_chunks = min(n_jobs, len(gene_ids))
-        chunk_size = (len(gene_ids) + n_chunks - 1) // n_chunks
-        chunks = [
-            annotations[annotations["gene_id"].isin(gene_ids[i * chunk_size:(i + 1) * chunk_size])]
-            for i in range(n_chunks)
-        ]
-        with ProcessPoolExecutor(max_workers=n_jobs) as pool:
-            futures = [pool.submit(_process_gene_chunk, (chunk, cons_data, gtex_df)) for chunk in chunks]
-            for done, fut in enumerate(as_completed(futures), 1):
-                conn.executemany(insert_sql, fut.result())
-                conn.commit()
-                _log.info("Gene chunk %d/%d written", done, len(futures))
-    else:
-        conn.executemany(insert_sql, _iter_gene_rows(annotations, cons_data, gtex_df))
-        conn.commit()
-
-    conn.close()
-    os.replace(tmp_db, genes_db)
-    _log.info("Wrote %s", genes_db)
+    meta = {"source_gtf": Path(annotations_file).name, "conservation": bool(cons_data)}
+    # GenesDBWriter builds into a temp file and renames at the end, so a crash
+    # mid-build never leaves a half-written genes.db that looks valid.
+    with GenesDBWriter(genes_db, meta=meta) as writer:
+        if n_jobs > 1:
+            gene_ids = annotations["gene_id"].unique()
+            n_chunks = min(n_jobs, len(gene_ids))
+            chunk_size = (len(gene_ids) + n_chunks - 1) // n_chunks
+            chunks = [
+                annotations[annotations["gene_id"].isin(gene_ids[i * chunk_size:(i + 1) * chunk_size])]
+                for i in range(n_chunks)
+            ]
+            with ProcessPoolExecutor(max_workers=n_jobs) as pool:
+                futures = [pool.submit(_process_gene_chunk, (chunk, cons_data, gtex_df)) for chunk in chunks]
+                for done, fut in enumerate(as_completed(futures), 1):
+                    writer.add_many(fut.result())
+                    _log.info("Gene chunk %d/%d written", done, len(futures))
+        else:
+            writer.add_many(_iter_genes(annotations, cons_data, gtex_df))
+    _log.info("Wrote %s (%d genes)", genes_db, writer.n_genes)
 
     # Sidecar position index for chrom/position -> gene lookups.
     try:
