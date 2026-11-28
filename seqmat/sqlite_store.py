@@ -1,15 +1,18 @@
 """SQLite backend for gene data loading.
 
-Setup writes genes.db in the organism directory (or it is downloaded from S3).
-Gene.from_file() tries SQLite first (after LMDB), then falls back to per-gene pickle files.
-Single indexed DB for fast lookups.
+Setup writes ``genes.db`` in the organism directory (or downloads it from S3).
+It has one row per gene: ``(gene_name, gene_id, biotype, data)``, where ``data``
+is the pickled gene dict, with indexes on ``gene_name`` and ``gene_id``.
 """
+from __future__ import annotations
 
 import pickle
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from .config import get_organism_config, get_default_organism, load_config
+from .config import get_default_organism, get_organism_config
 
 
 def get_genes_db_path(organism: Optional[str] = None) -> Optional[str]:
@@ -27,24 +30,29 @@ def get_genes_db_path(organism: Optional[str] = None) -> Optional[str]:
     return str(p) if p.exists() else None
 
 
+# Tried in order. The first two can use the indexes on gene_name / gene_id, so a
+# hit costs microseconds. The case-insensitive fallback scans the whole table
+# (tens of ms on hg38), so it only runs when the exact lookups miss.
+_LOOKUPS = (
+    "SELECT data FROM genes WHERE gene_name = ? LIMIT 1",
+    "SELECT data FROM genes WHERE gene_id = ? LIMIT 1",
+    "SELECT data FROM genes WHERE gene_name = ? COLLATE NOCASE LIMIT 1",
+)
+
+
 def load_gene_from_sqlite(gene_name: str, organism: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Load gene dict from genes.db if configured; otherwise return None."""
+    """Load a gene dict from genes.db by symbol (case-insensitive) or Ensembl ID.
+
+    Returns ``None`` when genes.db isn't configured or the gene isn't in it.
+    A corrupt or unreadable database raises instead of masquerading as "not found".
+    """
     db_path = get_genes_db_path(organism)
     if not db_path:
         return None
-    try:
-        import sqlite3
-        conn = sqlite3.connect(db_path)
-        conn.row_factory = sqlite3.Row
-        key = gene_name.strip()
-        cursor = conn.execute(
-            "SELECT data FROM genes WHERE UPPER(gene_name) = UPPER(?) OR gene_id = ? LIMIT 1",
-            (key, key),
-        )
-        row = cursor.fetchone()
-        conn.close()
-        if row is None:
-            return None
-        return pickle.loads(row["data"])
-    except Exception:
-        return None
+    key = gene_name.strip()
+    with closing(sqlite3.connect(db_path)) as conn:
+        for sql in _LOOKUPS:
+            row = conn.execute(sql, (key,)).fetchone()
+            if row is not None:
+                return pickle.loads(row[0])
+    return None

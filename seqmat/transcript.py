@@ -2,10 +2,16 @@
 from __future__ import annotations
 
 import copy
+import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
+
+from .config import get_default_organism, get_organism_config
+from .seqmat import SeqMat, _fetch_fasta_region
+
+_log = logging.getLogger(__name__)
 
 _CODON_TABLE = {
     'TTT': 'F', 'TTC': 'F', 'TTA': 'L', 'TTG': 'L',
@@ -34,9 +40,6 @@ def _translate(seq: str) -> str:
     trimmed = seq[:len(seq) - len(seq) % 3] if len(seq) % 3 else seq
     return ''.join(_CODON_TABLE.get(trimmed[i:i+3], 'X') for i in range(0, len(trimmed), 3))
 
-from .seqmat import SeqMat, _fetch_fasta_region
-from .config import get_organism_config, get_default_organism
-
 
 class Transcript:
     """Transcript with genomic boundaries, donors/acceptors, pre_mrna, mature_mrna, and optional ORF/protein."""
@@ -44,13 +47,15 @@ class Transcript:
     def __init__(self, d: Dict[str, Any], organism: Optional[str] = None):
         """Build Transcript from dict of attributes. Requires transcript_start, transcript_end, rev, chrm."""
         self._cons_vector = None
-        array_fields = {"acceptors", "donors", "cons_vector", "rev"}
+        array_fields = {"acceptors", "donors"}
         for k, v in d.items():
             if k == "cons_vector":
                 self._cons_vector = np.asarray(v, dtype=np.float32) if v is not None else None
                 continue
-            if k in array_fields and v is not None:
-                v = np.array(v)
+            if k == "rev":
+                v = bool(v)
+            elif k in array_fields and v is not None:
+                v = np.asarray(v)
             setattr(self, k, v)
 
         self.organism = organism if organism is not None else get_default_organism()
@@ -233,10 +238,11 @@ class Transcript:
                     "No FASTA path in config (fasta_full_genome or fasta). "
                     "Run setup_genomics_data() to install the full-genome FASTA (e.g. hg38.fa)."
                 )
-        raw_chr = str(self.chrm).replace("chr", "") or "17"
-        with_chr = f"chr{raw_chr}"
-        contigs = [with_chr, raw_chr] if with_chr != raw_chr else [with_chr]
-        return Path(fasta_path), contigs
+        raw_chr = str(self.chrm).strip().removeprefix("chr")
+        if not raw_chr:
+            raise ValueError(f"{self!r} has no chromosome (chrm={self.chrm!r})")
+        # UCSC FASTAs name contigs "chr1"; Ensembl FASTAs name them "1". Try both.
+        return Path(fasta_path), [f"chr{raw_chr}", raw_chr]
 
     def _region(self, upstream: int, downstream: int,
                 region_start: Optional[int], region_end: Optional[int]) -> Tuple[int, int]:
@@ -286,11 +292,13 @@ class Transcript:
         last_err = None
         for contig in contigs_to_try:
             try:
-                seq_mat = SeqMat.from_fasta_file(fasta_path, contig, start, end)
-                if len(seq_mat.seq) > 0:
-                    return {"seq": seq_mat.seq, "indices": seq_mat.index}
-            except Exception as e:
+                seq = _fetch_fasta_region(str(fasta_path), contig, start, end)
+            except (KeyError, ValueError) as e:  # pysam: unknown contig / bad region
                 last_err = e
+                continue
+            if seq:
+                # pysam truncates at the contig end, so derive indices from what came back.
+                return {"seq": seq, "indices": np.arange(start, start + len(seq), dtype=np.int64)}
         if last_err is not None:
             raise last_err
         raise ValueError(f"Could not fetch {self.chrm}:{start}-{end} from FASTA (tried contigs {contigs_to_try})")
@@ -314,8 +322,15 @@ class Transcript:
                 upstream=upstream, downstream=downstream,
                 region_start=region_start, region_end=region_end,
             )
-            pre_mrna = SeqMat(**seq_data)
-        except Exception:
+            pre_mrna = SeqMat(seq_data["seq"], indices=seq_data["indices"])
+        except Exception as exc:
+            # Kept for backward compatibility, but never silently: an all-N
+            # pre-mRNA makes every downstream result (protein, splice sites) garbage.
+            _log.warning(
+                "Could not read pre-mRNA for %r from FASTA (%s: %s); using an all-N "
+                "placeholder sequence. Check your FASTA setup.",
+                self, type(exc).__name__, exc,
+            )
             lo, hi = self._region(upstream, downstream, region_start, region_end)
             pre_mrna = SeqMat("N" * (hi - lo + 1), indices=np.arange(lo, hi + 1))
         if self.rev:
@@ -345,8 +360,8 @@ class Transcript:
             # Fast path: fetch exons directly, skip full-gene read
             try:
                 result = self._assemble_mature_from_fasta()
-            except Exception:
-                # Fall back to full pre-mRNA load + splice
+            except Exception as exc:
+                _log.debug("Direct exon fetch failed for %r (%s); splicing from pre-mRNA", self, exc)
                 result = self.pre_mrna.remove_regions(self.introns)
 
         if inplace:
@@ -363,10 +378,7 @@ class Transcript:
             The ORF SeqMat if TIS/TTS are set, else self
         """
         if not self.protein_coding:
-            import logging as _logging
-            _logging.getLogger(__name__).warning(
-                "Cannot create protein without set TIS and TTS values."
-            )
+            _log.warning("Cannot create protein without set TIS and TTS values.")
             return self
 
         # Extract ORF region from mature mRNA via clone (no string re-parse)

@@ -4,9 +4,9 @@ from collections import Counter
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from .config import get_default_organism, get_organism_config
-from .errors import GeneNotFoundError, OrganismNotConfiguredError
+from .errors import DataUnavailableError, GeneNotFoundError, OrganismNotConfiguredError
 from .locator import PosArg, gene_names_at_position
-from .sqlite_store import load_gene_from_sqlite
+from .sqlite_store import get_genes_db_path, load_gene_from_sqlite
 from .transcript import Transcript
 
 _log = logging.getLogger(__name__)
@@ -78,6 +78,10 @@ class Gene:
             raise OrganismNotConfiguredError(
                 f"Organism '{organism}' not configured. Run setup_genomics_data() first."
             ) from exc
+        if get_genes_db_path(organism) is None:
+            raise DataUnavailableError(
+                f"genes.db for organism '{organism}' is missing. Run `seqmat setup` again."
+            )
         return load_gene_from_sqlite(gene_name, organism)
 
     @classmethod
@@ -86,7 +90,8 @@ class Gene:
 
         Raises:
             OrganismNotConfiguredError: when the organism has no data set up.
-            GeneNotFoundError: when the organism is configured but the gene is missing.
+            DataUnavailableError: when the organism is configured but genes.db is missing.
+            GeneNotFoundError: when genes.db exists but the gene isn't in it.
         """
         if organism is None:
             organism = get_default_organism()
@@ -114,10 +119,7 @@ class Gene:
             organism = get_default_organism()
         try:
             return cls.get(gene_name, organism=organism)
-        except OrganismNotConfiguredError as exc:
-            _log.warning("%s", exc)
-            return None
-        except GeneNotFoundError as exc:
+        except (OrganismNotConfiguredError, DataUnavailableError, GeneNotFoundError) as exc:
             _log.warning("%s", exc)
             return None
 
@@ -170,17 +172,39 @@ class Gene:
 
     @property
     def primary_transcript(self) -> Optional[str]:
-        """Primary transcript ID, or first protein-coding transcript, or None."""
+        """ID of the gene's primary transcript, or ``None``.
+
+        Resolution order:
+
+        1. a transcript flagged ``primary_transcript`` in genes.db;
+        2. the transcript tagged ``MANE_Select``;
+        3. the transcript tagged ``Ensembl_canonical``;
+        4. the first protein-coding transcript.
+
+        Steps 2-3 matter for genes.db files built before 1.5.2: the GTF parser
+        kept only the *last* ``tag`` attribute of each line, so the
+        ``primary_transcript`` flag is missing for ~96% of protein-coding genes
+        (KRAS, TP53, BRCA1, ...). The last tag is still ``MANE_Select`` for
+        those transcripts, so step 2 recovers the right answer.
+        """
         if hasattr(self, "_primary_transcript"):
             return self._primary_transcript
-        primary = [k for k, v in self.transcripts.items() if v.get("primary_transcript")]
-        if primary:
-            self._primary_transcript = primary[0]
-            return self._primary_transcript
-        protein_coding = [k for k, v in self.transcripts.items()
-                         if v.get("transcript_biotype") == "protein_coding"]
-        if protein_coding:
-            self._primary_transcript = protein_coding[0]
-            return self._primary_transcript
-        self._primary_transcript = None
+        self._primary_transcript = self._resolve_primary_transcript()
+        return self._primary_transcript
+
+    def _resolve_primary_transcript(self) -> Optional[str]:
+        def tags(v: Dict[str, Any]) -> set:
+            t = v.get("tag") or ""
+            return set(t.split(",")) if isinstance(t, str) else set(t)
+
+        items = self.transcripts.items()
+        for pick in (
+            lambda v: bool(v.get("primary_transcript")),
+            lambda v: "MANE_Select" in tags(v),
+            lambda v: "Ensembl_canonical" in tags(v),
+            lambda v: v.get("transcript_biotype") == "protein_coding",
+        ):
+            for tid, v in items:
+                if pick(v):
+                    return tid
         return None

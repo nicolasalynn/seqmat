@@ -218,16 +218,59 @@ class TestGene:
         mock_sqlite_config.return_value = {'MRNA_PATH': '/mock/path'}  # no genes_db
         assert Gene.from_file('NONEXISTENT', 'hg38') is None
 
-    @patch('seqmat.sqlite_store.get_organism_config')
-    @patch('seqmat.gene.get_organism_config')
-    def test_get_raises_gene_not_found(self, mock_gene_config, mock_sqlite_config):
-        """Gene.get raises GeneNotFoundError when the gene is missing."""
-        from seqmat.errors import GeneNotFoundError
-        mock_gene_config.return_value = {'MRNA_PATH': '/mock/path'}
-        mock_sqlite_config.return_value = {'MRNA_PATH': '/mock/path'}
+    @staticmethod
+    def _make_db(path, genes):
+        conn = sqlite3.connect(path)
+        conn.execute("CREATE TABLE genes (gene_name TEXT, gene_id TEXT, biotype TEXT, data BLOB)")
+        conn.execute("CREATE INDEX idx_genes_name ON genes(gene_name)")
+        conn.execute("CREATE INDEX idx_genes_id ON genes(gene_id)")
+        conn.executemany(
+            "INSERT INTO genes VALUES (?, ?, ?, ?)",
+            [(g["gene_name"], g["gene_id"], "protein_coding", pickle.dumps(g)) for g in genes],
+        )
+        conn.commit()
+        conn.close()
 
-        with pytest.raises(GeneNotFoundError):
-            Gene.get('NONEXISTENT', 'hg38')
+    def test_get_raises_gene_not_found(self, tmp_path):
+        """Gene.get raises GeneNotFoundError when genes.db exists but lacks the gene."""
+        from seqmat.errors import GeneNotFoundError
+        db = tmp_path / "genes.db"
+        self._make_db(db, [{"gene_name": "KRAS", "gene_id": "ENSG1", "rev": True, "chrm": "12", "transcripts": {}}])
+        cfg = {"genes_db": db}
+        with patch("seqmat.gene.get_organism_config", return_value=cfg), \
+             patch("seqmat.sqlite_store.get_organism_config", return_value=cfg):
+            with pytest.raises(GeneNotFoundError):
+                Gene.get("NONEXISTENT", "hg38")
+            # symbol lookup is case-insensitive, and Ensembl IDs work too
+            assert Gene.get("kras", "hg38").gene_id == "ENSG1"
+            assert Gene.get("ENSG1", "hg38").gene_name == "KRAS"
+
+    def test_get_raises_data_unavailable_without_db(self, tmp_path):
+        """A configured organism whose genes.db is missing is a setup problem, not a missing gene."""
+        from seqmat.errors import DataUnavailableError
+        cfg = {"genes_db": tmp_path / "missing.db"}
+        with patch("seqmat.gene.get_organism_config", return_value=cfg), \
+             patch("seqmat.sqlite_store.get_organism_config", return_value=cfg):
+            with pytest.raises(DataUnavailableError):
+                Gene.get("KRAS", "hg38")
+            assert Gene.from_file("KRAS", "hg38") is None
+
+    def test_primary_transcript_falls_back_to_mane_tag(self):
+        """Old genes.db files lost the primary flag but kept the MANE_Select tag."""
+        tx = {
+            "ENST_A": {"transcript_biotype": "protein_coding", "tag": "basic", "primary_transcript": False},
+            "ENST_B": {"transcript_biotype": "protein_coding", "tag": "MANE_Select", "primary_transcript": False},
+        }
+        assert Gene("G", "ENSG", False, "1", tx).primary_transcript == "ENST_B"
+        # an explicit flag still wins
+        tx["ENST_A"]["primary_transcript"] = True
+        assert Gene("G", "ENSG", False, "1", tx).primary_transcript == "ENST_A"
+        # comma-joined tags from the fixed parser
+        tx = {
+            "ENST_A": {"transcript_biotype": "protein_coding", "tag": "basic"},
+            "ENST_B": {"transcript_biotype": "protein_coding", "tag": "basic,Ensembl_canonical"},
+        }
+        assert Gene("G", "ENSG", False, "1", tx).primary_transcript == "ENST_B"
 
     @patch('seqmat.sqlite_store.get_organism_config')
     @patch('seqmat.gene.get_organism_config')

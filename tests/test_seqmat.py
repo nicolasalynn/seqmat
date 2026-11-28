@@ -80,9 +80,10 @@ class TestSeqMat:
         mutations = [
             (2, "T", "A"),      # SNP
             (6, "-", "GGG"),    # Insertion
-            (10, "AT", "-")     # Deletion
+            (9, "AT", "-")      # Deletion (positions 9-10 are A,T)
         ]
         seq.apply_mutations(mutations)
+        assert seq.seq == "AACGATGGGCGCG"
         assert len(seq.mutations) == 3
         assert len(seq.mutated_positions) >= 2  # SNP and insertion positions; deletions are not in mutated_positions
     
