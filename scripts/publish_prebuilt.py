@@ -30,7 +30,7 @@ from pathlib import Path
 import pysam
 
 import seqmat
-from seqmat.config import DEFAULT_ORGANISM_DATA
+from seqmat.config import DEFAULT_ORGANISM_DATA, ensembl_gtf_url
 from seqmat.conservation import convert_conservation_pkl_to_db, load_conservation
 from seqmat.download import download_genome_data
 from seqmat.genes_db import read_meta
@@ -126,8 +126,15 @@ def main() -> None:
     ap.add_argument("--prefix", default="seqmat")
     ap.add_argument("--jobs", type=int, default=max(1, multiprocessing.cpu_count() - 1))
     ap.add_argument("--no-upload", action="store_true")
+    ap.add_argument("--ensembl-release", type=int, default=None,
+                    help="Ensembl release for the GTFs (default: seqmat.config.ENSEMBL_RELEASE)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+
+    if args.ensembl_release:
+        for org in args.organisms:
+            DEFAULT_ORGANISM_DATA[org]["urls"]["gtf"] = ensembl_gtf_url(org, args.ensembl_release)
+            log.info("[%s] using %s", org, DEFAULT_ORGANISM_DATA[org]["urls"]["gtf"])
 
     for org in args.organisms:
         out = build(org, args.workdir.expanduser(), args.jobs)

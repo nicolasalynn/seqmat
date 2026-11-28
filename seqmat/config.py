@@ -67,12 +67,28 @@ def get_prebuilt_data_base_url() -> str:
 
 # Conservation for build-from-sources: use prebuilt bucket (same as default download).
 # get_prebuilt_data_base_url() + f"/{organism}/conservation.pkl" or .db in utils.
+# Ensembl release used for gene annotations. Change it in one place (or pass
+# --ensembl-release to scripts/publish_prebuilt.py); the release number ends up
+# in each prebuilt manifest.json via the GTF URL.
+ENSEMBL_RELEASE = {"hg38": 111, "mm39": 112}
+
+_ENSEMBL_GTF = {
+    "hg38": "https://ftp.ensembl.org/pub/release-{r}/gtf/homo_sapiens/Homo_sapiens.GRCh38.{r}.gtf.gz",
+    "mm39": "https://ftp.ensembl.org/pub/release-{r}/gtf/mus_musculus/Mus_musculus.GRCm39.{r}.gtf.gz",
+}
+
+
+def ensembl_gtf_url(organism: str, release: Optional[int] = None) -> str:
+    """URL of the Ensembl GTF for ``organism`` at ``release`` (default: ENSEMBL_RELEASE)."""
+    return _ENSEMBL_GTF[organism].format(r=release or ENSEMBL_RELEASE[organism])
+
+
 DEFAULT_ORGANISM_DATA = {
     'hg38': {
         'name': 'Homo sapiens (Human)',
         'urls': {
             'fasta': 'https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/latest/hg38.fa.gz',
-            'gtf': 'https://ftp.ensembl.org/pub/release-111/gtf/homo_sapiens/Homo_sapiens.GRCh38.111.gtf.gz',
+            'gtf': ensembl_gtf_url('hg38'),
             'gtex': 'https://storage.googleapis.com/adult-gtex/bulk-gex/v8/rna-seq/GTEx_Analysis_2017-06-05_v8_RNASeQCv1.1.9_gene_median_tpm.gct.gz'
         }
     },
@@ -80,7 +96,7 @@ DEFAULT_ORGANISM_DATA = {
         'name': 'Mus musculus (Mouse)',
         'urls': {
             'fasta': 'https://hgdownload.soe.ucsc.edu/goldenPath/mm39/bigZips/mm39.fa.gz',
-            'gtf': 'https://ftp.ensembl.org/pub/release-112/gtf/mus_musculus/Mus_musculus.GRCm39.112.gtf.gz'
+            'gtf': ensembl_gtf_url('mm39'),
         }
     }
 }
