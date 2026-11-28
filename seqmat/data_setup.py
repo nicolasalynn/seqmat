@@ -32,7 +32,7 @@ def setup_genomics_data(
     pickup: bool = False,
     n_jobs: Optional[int] = None,
     from_prebuilt: bool = True,
-) -> None:
+) -> bool:
     """Set up genomics data for a specific organism.
 
     Args:
@@ -44,6 +44,10 @@ def setup_genomics_data(
         n_jobs: Workers for GTF parsing (default: CPU count - 1). ``1`` is serial.
         from_prebuilt: When ``True`` (default), download prebuilt ``genes.db`` + FASTA from S3.
             When ``False``, download GTF/FASTA from Ensembl/UCSC and build ``genes.db`` locally.
+
+    Returns:
+        ``True`` if data was set up, ``False`` if setup was skipped because the organism
+        is already configured or the target directory is not empty.
     """
     if organism is None:
         organism = get_default_organism()
@@ -63,14 +67,14 @@ def setup_genomics_data(
             "Organism %s already configured. Use force=True to overwrite or pickup=True to resume.",
             organism,
         )
-        return
+        return False
 
     if base_path.exists() and any(base_path.iterdir()) and not force and not pickup:
         _log.warning(
             "Directory %s not empty. Use force=True to overwrite or pickup=True to resume.",
             base_path,
         )
-        return
+        return False
 
     _log.info("Setting up genomics data in %s", base_path)
     base_path.mkdir(parents=True, exist_ok=True)
@@ -120,6 +124,7 @@ def setup_genomics_data(
     else:
         _log.info("SEQMAT_DATA_DIR is set; no config file written.")
     _log.info("Successfully set up genomics data for %s in %s", organism, basepath)
+    return True
 
 
 def set_fasta_path(fasta_path: str, organism: Optional[str] = None) -> None:

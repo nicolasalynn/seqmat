@@ -159,3 +159,67 @@ class TestSeqMat:
         assert data['sequence'] == 'AACG'
         assert data['length'] == 4
         assert len(data['mutations']) == 1
+
+class TestRegressions:
+    """Bugs found in the 1.5.2 audit."""
+
+    def test_equality_and_hash(self):
+        a, b = SeqMat("ACGT"), SeqMat("ACGT")
+        assert a == a and a != b      # identity equality; used to raise ValueError
+        assert len({a, b}) == 2
+
+    def test_getitem_accepts_numpy_integers(self):
+        s = SeqMat("ACGT", indices=np.arange(10, 14))
+        assert s[np.int64(12)]["nt"] == b"G"
+        assert s[12]["nt"] == b"G"
+
+    def test_reverse_complement_reference(self):
+        s = SeqMat("AACCG")
+        s.reverse_complement()
+        assert s.seq == "CGGTT"
+        assert s.reference_seq == "CGGTT"   # was "GCCAA": reversed, not complemented
+
+    def test_snp_only_batch_on_minus_strand(self):
+        s = SeqMat("ACGTACGT", indices=np.arange(1, 9))
+        s.reverse_complement()
+        s.apply_mutations([(2, "C", "T"), (5, "A", "G")])   # + strand alleles
+        s.reverse_complement()
+        assert s.seq == "ATGTGCGT"
+        assert s.mutated_positions == {2, 5}
+
+    def test_snp_ref_mismatch_on_minus_strand_raises(self):
+        s = SeqMat("ACGT", indices=np.arange(1, 5))
+        s.reverse_complement()
+        with pytest.raises(ValueError):
+            s.apply_mutations((2, "G", "T"))   # + strand base at 2 is C
+
+    def test_vcf_style_insertion_position(self):
+        a = SeqMat("ACGTACGT")
+        a.apply_mutations((4, "-", "GG"))
+        b = SeqMat("ACGTACGT")
+        b.apply_mutations((4, "T", "TGG"))
+        assert a.seq == b.seq == "ACGTGGACGT"
+
+    def test_failed_validation_leaves_sequence_untouched(self):
+        s = SeqMat("ACGTACGT")
+        with pytest.raises(ValueError):
+            s.apply_mutations([(1, "A", "G"), (5, "TTT", "-")])   # bad deletion ref
+        assert s.seq == "ACGTACGT" and not s.mutations
+
+    def test_save_and_read_roundtrip(self, tmp_path):
+        import pandas as pd
+        s = SeqMat("ACGTACGT", name="x")
+        s.apply_mutations([(2, "C", "T"), (4, "-", "AA")])
+        s.predicted_splicing = pd.DataFrame({"pos": [1, 2], "score": [0.1, 0.9]})
+        path = s.save_seqmat(tmp_path / "x")          # suffix added
+        assert path.name == "x.npz" and not list(tmp_path.glob("*.tmp"))
+        r = SeqMat.read_seqmat(path)
+        assert r.seq == s.seq and r.name == "x"
+        assert r.mutations == s.mutations
+        assert r.predicted_splicing.equals(s.predicted_splicing)
+
+    def test_two_insertions_at_same_position_keep_order(self):
+        s = SeqMat("ACGTACGT")
+        s.apply_mutations([(4, "-", "AA"), (4, "-", "CC")])
+        assert s.seq == "ACGTAACCACGT"
+        assert [sub for sub, _ in s.insertions[4]] == [1, 2]

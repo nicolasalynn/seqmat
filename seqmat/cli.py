@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .config import (
     get_available_organisms,
+    get_configured_organisms,
     get_default_organism,
     get_data_dir,
     get_organism_config,
@@ -88,9 +89,9 @@ def test_installation(organism: str = None, verbose: bool = True) -> dict:
 
     def _seqmat():
         s = SeqMat("ATCGATCGATCG")
-        assert s.complement().seq == "TAGCTAGCTAGC"
+        assert s.complement(copy=True).seq == "TAGCTAGCTAGC"
         s.apply_mutations([(3, "C", "G")])
-        assert s.mutations
+        assert s.seq == "ATGGATCGATCG" and s.mutations
 
     step("Sequence operations", _seqmat)
 
@@ -103,14 +104,18 @@ def test_installation(organism: str = None, verbose: bool = True) -> dict:
 def cmd_setup(args):
     """Setup genomics data for an organism"""
     try:
-        setup_genomics_data(
+        done = setup_genomics_data(
             basepath=args.path,
             organism=args.organism,
             force=args.force,
             pickup=args.pickup,
             from_prebuilt=not args.build_from_sources,
         )
-        print(f"✅ Successfully set up {args.organism} data in {args.path}")
+        if done:
+            print(f"✅ Set up {args.organism} data in {args.path}")
+        else:
+            print(f"ℹ️  {args.organism} is already set up (or {args.path} is not empty). "
+                  "Use --force to overwrite or --pickup to resume.")
     except DataUnavailableError as e:
         print(f"❌ {e}")
         sys.exit(1)
@@ -123,8 +128,8 @@ def cmd_list_organisms(args):
     """List supported/configured organisms."""
     print("🌍 Organism Support Status:")
     print("-" * 30)
-    configured = list_available_organisms()
-    for org in configured:
+    configured = set(get_configured_organisms())
+    for org in sorted(set(get_available_organisms()) | configured):
         try:
             name = get_organism_config_info(org).get("name", org)
         except Exception:
@@ -134,7 +139,7 @@ def cmd_list_organisms(args):
     
     if not configured:
         print("\nTo set up data, run:")
-        print("  seqmat-setup --path /your/data/path --organism hg38")
+        print("  seqmat setup --organism hg38")
 
 
 def cmd_summary(args):

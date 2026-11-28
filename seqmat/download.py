@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import gzip
 import logging
+import os
 import shutil
 from pathlib import Path
 from typing import Dict, Optional
@@ -18,6 +19,9 @@ from .config import DEFAULT_ORGANISM_DATA, get_prebuilt_data_base_url
 from .errors import DataUnavailableError
 
 _log = logging.getLogger(__name__)
+
+# Seconds without any data before a download is abandoned (urlopen otherwise waits forever).
+_TIMEOUT = 60
 
 
 def download(external_url: str, local_path: Path, skip_existing: bool = False) -> Path:
@@ -30,8 +34,16 @@ def download(external_url: str, local_path: Path, skip_existing: bool = False) -
         return local_file_path
 
     _log.info("Downloading %s", external_url)
-    with urlopen(external_url) as response, open(local_file_path, "wb") as f:
-        shutil.copyfileobj(response, f, 1 << 20)
+    # Stream into a .part file and rename only once complete. Otherwise an
+    # interrupted download leaves a truncated file under the final name, which
+    # `--pickup` (skip_existing) then happily treats as finished.
+    part = local_file_path.with_name(local_file_path.name + ".part")
+    try:
+        with urlopen(external_url, timeout=_TIMEOUT) as response, open(part, "wb") as f:
+            shutil.copyfileobj(response, f, 1 << 20)
+        os.replace(part, local_file_path)
+    finally:
+        part.unlink(missing_ok=True)
     _log.info("Wrote %s (%.1f MB)", local_file_path.name, local_file_path.stat().st_size / 1e6)
     return local_file_path
 
@@ -39,7 +51,9 @@ def download(external_url: str, local_path: Path, skip_existing: bool = False) -
 def download_and_ungzip(external_url: str, local_path: Path, skip_existing: bool = False) -> Path:
     """Download a gzipped file and decompress it, leaving only the plain file behind."""
     local_file = Path(external_url).name
-    output_file = Path(local_path) / local_file.rstrip(".gz")
+    # removesuffix, not rstrip: rstrip(".gz") strips any trailing '.', 'g', 'z'
+    # characters ("x.gz.gz" -> "x", "log.gz" -> "lo").
+    output_file = Path(local_path) / local_file.removesuffix(".gz")
 
     if skip_existing and output_file.exists():
         _log.info("Uncompressed file already exists: %s", output_file.name)
@@ -48,8 +62,13 @@ def download_and_ungzip(external_url: str, local_path: Path, skip_existing: bool
     gzipped_file = download(external_url, local_path, skip_existing=skip_existing)
     if gzipped_file.suffix == ".gz" and not output_file.exists():
         _log.info("Decompressing %s", gzipped_file.name)
-        with gzip.open(gzipped_file, "rb") as f_in, open(output_file, "wb") as f_out:
-            shutil.copyfileobj(f_in, f_out)
+        part = output_file.with_name(output_file.name + ".part")
+        try:
+            with gzip.open(gzipped_file, "rb") as f_in, open(part, "wb") as f_out:
+                shutil.copyfileobj(f_in, f_out, 1 << 20)
+            os.replace(part, output_file)
+        finally:
+            part.unlink(missing_ok=True)
         gzipped_file.unlink()
     return output_file
 

@@ -1,15 +1,19 @@
 """Fast (chromosome, position) -> gene lookup.
 
 Strategy: build a compact per-chromosome interval index from genes.db, persist it as a
-sidecar ``gene_locations.npz`` next to genes.db, and cache it in memory. Queries are
-O(log n) via ``np.searchsorted`` plus a vectorized end-bound check on the surviving
-candidates — sub-microsecond per lookup for typical chromosomes.
+sidecar ``gene_locations.npz`` next to genes.db, and cache it in memory. Genes are
+sorted by start; ``np.searchsorted`` finds the candidates with ``start <= qe`` and a
+vectorized ``end >= qs`` check filters them. That check is linear in the number of
+genes left of the query, but on real data (<= ~6k genes per human chromosome) it is a
+few microseconds, and bounding it from below with the longest gene length measured
+no faster on hg38, so the simple version stays.
 
 The sidecar is built lazily on first query if missing, and is also produced by
 ``retrieve_and_parse_ensembl_annotations`` for fresh builds.
 """
 from __future__ import annotations
 
+import os
 import pickle
 import sqlite3
 import threading
@@ -75,31 +79,41 @@ class _LocationIndex:
             return []
         starts, ends, names = entry
         qs, qe = _coerce_pos(pos)
-        # Candidates: starts <= qe. searchsorted returns the insertion point on the right
-        # so all indices [0, hi) satisfy starts <= qe.
+        # Candidates: starts <= qe, i.e. indices [0, hi).
         hi = int(np.searchsorted(starts, qe, side="right"))
         if hi == 0:
             return []
         mask = ends[:hi] >= qs
-        if not mask.any():
-            return []
         return names[:hi][mask].tolist()
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         chroms = sorted(self.by_chrm.keys())
-        out: Dict[str, np.ndarray] = {"__chroms__": np.array(chroms, dtype=object)}
+        # Fixed-width unicode arrays, not object arrays: the file then needs no
+        # pickle to load (np.load(allow_pickle=True) can execute arbitrary code).
+        out: Dict[str, np.ndarray] = {"__chroms__": np.array(chroms, dtype=str)}
         for c in chroms:
             starts, ends, names = self.by_chrm[c]
             out[f"s::{c}"] = starts
             out[f"e::{c}"] = ends
-            out[f"n::{c}"] = names
-        # allow_pickle is needed because gene-name arrays are object dtype.
-        np.savez(str(path), **out)
+            out[f"n::{c}"] = np.asarray(names, dtype=str)
+        # Atomic write so a concurrent reader never sees a half-written file.
+        tmp = path.with_name(path.name + ".tmp")
+        with open(tmp, "wb") as fh:
+            np.savez(fh, **out)
+        os.replace(tmp, path)
 
     @classmethod
     def load(cls, path: Path) -> "_LocationIndex":
-        with np.load(str(path), allow_pickle=True) as z:
+        try:
+            return cls._load(path, allow_pickle=False)
+        except ValueError:
+            # Sidecars written before 1.5.2 stored names as object arrays.
+            return cls._load(path, allow_pickle=True)
+
+    @classmethod
+    def _load(cls, path: Path, allow_pickle: bool) -> "_LocationIndex":
+        with np.load(str(path), allow_pickle=allow_pickle) as z:
             chroms = z["__chroms__"].tolist()
             by_chrm: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
             for c in chroms:
@@ -150,7 +164,7 @@ class _LocationIndex:
             rows.sort(key=lambda r: r[0])
             starts = np.fromiter((r[0] for r in rows), dtype=np.int64, count=len(rows))
             ends = np.fromiter((r[1] for r in rows), dtype=np.int64, count=len(rows))
-            names = np.array([r[2] for r in rows], dtype=object)
+            names = np.array([r[2] for r in rows], dtype=str)
             by_chrm[c] = (starts, ends, names)
         return cls(by_chrm)
 
@@ -166,10 +180,14 @@ def _get_index(organism: Optional[str] = None, rebuild: bool = False) -> _Locati
         if not rebuild and organism in _INDEX_CACHE:
             return _INDEX_CACHE[organism]
         npz_path = _locations_path(organism)
-        if npz_path.exists() and not rebuild:
+        db_path = _genes_db_path(organism)
+        # A sidecar older than genes.db (e.g. after a rebuild) is stale.
+        fresh = npz_path.exists() and (
+            not db_path.exists() or npz_path.stat().st_mtime >= db_path.stat().st_mtime
+        )
+        if fresh and not rebuild:
             index = _LocationIndex.load(npz_path)
         else:
-            db_path = _genes_db_path(organism)
             index = _LocationIndex.build_from_db(db_path)
             try:
                 index.save(npz_path)
