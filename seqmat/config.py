@@ -33,36 +33,63 @@ CONFIG_FILE = _resolve_config_file()
 DEFAULT_CONFIG_DIR = CONFIG_FILE.parent
 DEFAULT_DATA_DIR = Path(user_data_dir("seqmat", appauthor=False))
 
-# S3 bucket for prebuilt data (genes.db, FASTA). Used by default for pip installs (no rebuild).
-# Layout: {base}/{organism}/genes.db, {organism}/{organism}.fa.gz, etc.
-# Bucket region is eu-north-1; use that endpoint to avoid 301 redirect (which returns XML body, not data).
-# Override via env SEQMAT_PREBUILT_DATA_BASE_URL or config key "prebuilt_data_base_url".
-_PREBUILT_DATA_BASE_URL_DEFAULT = "https://seqmat-prebuilt-public.s3.eu-north-1.amazonaws.com"
+# Where prebuilt data (genes.db, FASTA, conservation) is downloaded from.
+# Layout under each base: {organism}/genes.db, {organism}/{organism}.fa.gz (+ .fai/.gzi
+# when bgzipped), {organism}/conservation.db, {organism}/manifest.json (sha256 sums).
+# Mirrors are tried in order; the S3 bucket is the legacy location (eu-north-1 endpoint
+# to avoid a 301 redirect whose body is XML, not data).
+# Override with env SEQMAT_PREBUILT_DATA_BASE_URL or config key "prebuilt_data_base_url".
+_PREBUILT_MIRRORS_DEFAULT = (
+    "https://huggingface.co/datasets/nicolasalynn/shared-assets/resolve/main/seqmat",
+    "https://seqmat-prebuilt-public.s3.eu-north-1.amazonaws.com",
+)
+_PREBUILT_DATA_BASE_URL_DEFAULT = _PREBUILT_MIRRORS_DEFAULT[0]
 
 
-def get_prebuilt_data_base_url() -> str:
-    """
-    Base URL for prebuilt data (genes.db, FASTA, conservation). Used for both
-    default pip-install downloads and build-from-sources conservation.
-    Resolution: SEQMAT_PREBUILT_DATA_BASE_URL env > config prebuilt_data_base_url > default (new bucket).
+def get_prebuilt_mirrors() -> List[str]:
+    """Base URLs to try for prebuilt data, in order.
+
+    The env var ``SEQMAT_PREBUILT_DATA_BASE_URL`` replaces the list entirely.
+    The config key ``prebuilt_data_base_url`` is tried first, before the defaults:
+    older versions wrote the legacy S3 URL there, and a stale entry must not
+    cut users off from the current mirrors.
     """
     env = (os.environ.get("SEQMAT_PREBUILT_DATA_BASE_URL") or "").strip()
     if env:
-        return env.rstrip("/")
-    config = load_config()
-    url = (config.get("prebuilt_data_base_url") or "").strip()
-    if url:
-        return url.rstrip("/")
-    return _PREBUILT_DATA_BASE_URL_DEFAULT.rstrip("/")
+        return [env.rstrip("/")]
+    url = (load_config().get("prebuilt_data_base_url") or "").strip().rstrip("/")
+    mirrors = [m.rstrip("/") for m in _PREBUILT_MIRRORS_DEFAULT]
+    return list(dict.fromkeys([url] + mirrors)) if url else mirrors
+
+
+def get_prebuilt_data_base_url() -> str:
+    """First (preferred) prebuilt-data base URL. See :func:`get_prebuilt_mirrors`."""
+    return get_prebuilt_mirrors()[0]
 
 # Conservation for build-from-sources: use prebuilt bucket (same as default download).
 # get_prebuilt_data_base_url() + f"/{organism}/conservation.pkl" or .db in utils.
+# Ensembl release used for gene annotations. Change it in one place (or pass
+# --ensembl-release to scripts/publish_prebuilt.py); the release number ends up
+# in each prebuilt manifest.json via the GTF URL.
+ENSEMBL_RELEASE = {"hg38": 116, "mm39": 116}
+
+_ENSEMBL_GTF = {
+    "hg38": "https://ftp.ensembl.org/pub/release-{r}/gtf/homo_sapiens/Homo_sapiens.GRCh38.{r}.gtf.gz",
+    "mm39": "https://ftp.ensembl.org/pub/release-{r}/gtf/mus_musculus/Mus_musculus.GRCm39.{r}.gtf.gz",
+}
+
+
+def ensembl_gtf_url(organism: str, release: Optional[int] = None) -> str:
+    """URL of the Ensembl GTF for ``organism`` at ``release`` (default: ENSEMBL_RELEASE)."""
+    return _ENSEMBL_GTF[organism].format(r=release or ENSEMBL_RELEASE[organism])
+
+
 DEFAULT_ORGANISM_DATA = {
     'hg38': {
         'name': 'Homo sapiens (Human)',
         'urls': {
             'fasta': 'https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/latest/hg38.fa.gz',
-            'gtf': 'https://ftp.ensembl.org/pub/release-111/gtf/homo_sapiens/Homo_sapiens.GRCh38.111.gtf.gz',
+            'gtf': ensembl_gtf_url('hg38'),
             'gtex': 'https://storage.googleapis.com/adult-gtex/bulk-gex/v8/rna-seq/GTEx_Analysis_2017-06-05_v8_RNASeQCv1.1.9_gene_median_tpm.gct.gz'
         }
     },
@@ -70,7 +97,7 @@ DEFAULT_ORGANISM_DATA = {
         'name': 'Mus musculus (Mouse)',
         'urls': {
             'fasta': 'https://hgdownload.soe.ucsc.edu/goldenPath/mm39/bigZips/mm39.fa.gz',
-            'gtf': 'https://ftp.ensembl.org/pub/release-112/gtf/mus_musculus/Mus_musculus.GRCm39.112.gtf.gz'
+            'gtf': ensembl_gtf_url('mm39'),
         }
     }
 }
@@ -160,7 +187,9 @@ def _organism_config_from_data_base(organism: str, base: Path) -> Dict[str, Path
     if not org_path.exists():
         raise ValueError(f"Organism '{organism}' not found under {base}. Run setup_genomics_data() first.")
     # Fasta: single .fa file in organism dir (from setup)
-    fa_files = sorted(org_path.glob("*.fa"))  # sorted: glob order is filesystem-dependent
+    # Plain .fa first, then bgzipped .fa.gz (pysam reads both). sorted(): glob
+    # order is filesystem-dependent.
+    fa_files = sorted(org_path.glob("*.fa")) or sorted(org_path.glob("*.fa.gz"))
     config = {
         "BASE": org_path,
         "MRNA_PATH": org_path,

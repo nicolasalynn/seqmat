@@ -42,7 +42,7 @@ def setup_genomics_data(
         force: Overwrite existing data.
         pickup: Resume an interrupted setup, reusing any already-downloaded files.
         n_jobs: Workers for GTF parsing (default: CPU count - 1). ``1`` is serial.
-        from_prebuilt: When ``True`` (default), download prebuilt ``genes.db`` + FASTA from S3.
+        from_prebuilt: When ``True`` (default), download prebuilt ``genes.db`` + FASTA (Hugging Face mirror).
             When ``False``, download GTF/FASTA from Ensembl/UCSC and build ``genes.db`` locally.
 
     Returns:
@@ -62,7 +62,7 @@ def setup_genomics_data(
     }
 
     config = load_config()
-    if organism in config and not force and not pickup:
+    if get_data_base() is None and organism in config and not force and not pickup:
         _log.warning(
             "Organism %s already configured. Use force=True to overwrite or pickup=True to resume.",
             organism,
@@ -80,7 +80,7 @@ def setup_genomics_data(
     base_path.mkdir(parents=True, exist_ok=True)
 
     if from_prebuilt:
-        _log.info("Downloading prebuilt data for %s from S3...", organism)
+        _log.info("Downloading prebuilt data for %s...", organism)
         try:
             files = download_prebuilt_data(organism, base_path, skip_existing=pickup)
         except DataUnavailableError as e:

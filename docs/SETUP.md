@@ -6,7 +6,7 @@ Most users just run `seqmat setup` once and never look at this file. The notes b
 
 ```bash
 pip install seqmat
-seqmat setup                              # downloads prebuilt hg38 data (~4 GB)
+seqmat setup                              # downloads prebuilt hg38 data (~1.3 GB)
 ```
 
 `seqmat setup` records the data paths in `config.json`, so future sessions find the data automatically. For config-less mode, `export SEQMAT_DATA_DIR=<path>` yourself (see below).
@@ -34,7 +34,7 @@ print(get_config_file())   # Active config.json path
 ```python
 from seqmat import setup_genomics_data
 
-# Default: download prebuilt genes.db + FASTA from S3 (no rebuild)
+# Default: download prebuilt genes.db + FASTA (Hugging Face, S3 fallback; no rebuild)
 setup_genomics_data("/data/seqmat", organism="hg38")
 setup_genomics_data("/data/seqmat", organism="mm39")
 
@@ -71,21 +71,31 @@ seqmat search   --organism hg38 --query KRAS [--biotype TYPE] [--limit N]
 └── mm39/  (same layout)
 ```
 
-## Mirroring the prebuilt bucket
+## Where prebuilt data comes from
 
-By default SeqMat downloads from the public `seqmat-prebuilt-public` S3 bucket. To use a private mirror:
+`seqmat setup` tries these mirrors in order:
+
+1. Hugging Face: `https://huggingface.co/datasets/nicolasalynn/shared-assets/resolve/main/seqmat`
+2. The legacy S3 bucket `seqmat-prebuilt-public` (format-1 `genes.db`, plain-gzip FASTA)
+
+To use your own mirror instead (this replaces the list):
 
 ```bash
-export SEQMAT_PREBUILT_DATA_BASE_URL="https://your-bucket.s3.eu-north-1.amazonaws.com"
+export SEQMAT_PREBUILT_DATA_BASE_URL="https://your-host/path"
 ```
 
-Or set `prebuilt_data_base_url` in `config.json`. Expected layout in the bucket:
+Or set `prebuilt_data_base_url` in `config.json`. Expected layout:
 
 ```
 {base}/{organism}/genes.db
-{base}/{organism}/{organism}.fa.gz   # or .fa
-{base}/{organism}/conservation.db    # optional
+{base}/{organism}/{organism}.fa.gz          # bgzipped (kept compressed) or plain gzip (decompressed)
+{base}/{organism}/{organism}.fa.gz.fai      # with .gzi: marks the FASTA as bgzipped
+{base}/{organism}/{organism}.fa.gz.gzi
+{base}/{organism}/conservation.db           # optional, used by --build-from-sources
+{base}/{organism}/manifest.json             # optional: sha256 + size of each file, verified on download
 ```
+
+`scripts/publish_prebuilt.py` builds exactly this layout from Ensembl/UCSC sources and uploads it.
 
 ## Adding a new organism
 

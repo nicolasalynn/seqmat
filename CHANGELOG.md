@@ -6,7 +6,34 @@ All notable changes to **SeqMat** are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.6.0] — 2026-11-29
+
+### Added
+- **genes.db format 2** (`seqmat.genes_db`): zlib-compressed JSON per gene instead of pickle,
+  conservation vectors as raw float32 in their own table, and `chrm`/`gene_start`/`gene_end`/`rev`
+  columns with a position index. hg38 shrinks from 602 MB to 315 MB (converted losslessly), the
+  locator index builds in 0.16 s instead of 2.1 s, and loading no longer unpickles downloaded data.
+  Format-1 files remain readable; `convert_legacy()` rewrites one. A `meta` table records the
+  format version and build details.
+- **Hugging Face mirror**: prebuilt data is fetched from `nicolasalynn/shared-assets` (dataset,
+  `seqmat/{organism}/`), falling back to the S3 bucket. New `seqmat.config.get_prebuilt_mirrors()`.
+- **Checksums**: when a mirror publishes `manifest.json`, every download is verified against its sha256
+  while it streams.
+- **bgzipped FASTA**: when the mirror ships `{organism}.fa.gz` with `.fai` and `.gzi`, it is kept
+  compressed (~0.9 GB instead of 3.1 GB for hg38) and read directly by pysam.
+- `scripts/publish_prebuilt.py`: builds all of the above from Ensembl/UCSC and uploads it.
+- `seqmat.seqmat.clear_fasta_cache()`.
+
 ### Fixed — results may change (please read)
+- **Proteins stop at the first stop codon.** `generate_protein()` used to translate from the
+  annotated start to the annotated stop no matter what, so a frameshift or nonsense mutation gave a
+  full-length "protein" with internal `*`. It now translates the (mutated) mature mRNA from the start
+  codon to the first in-frame stop: nonsense and frameshift mutations truncate, and a stop-loss reads
+  on into the 3' UTR. Known limitation: selenoproteins (internal UGA = Sec) come out truncated.
+- **Prebuilt data rebuilt from Ensembl release 116** (hg38 and mm39; previously 111/112). Release
+  116 has about 2.6x more transcripts per gene than 111 (long-read annotation), so loops over all
+  transcripts of a gene do proportionally more work. Conservation covers the transcripts that existed
+  before; new isoforms have none.
 - **Minus-strand sequences.** `reverse_complement()` reversed the stored reference without
   complementing it. Any indel applied to a minus-strand `SeqMat` then marked almost every base as a
   SNP (`mutated_positions`, `mut_type`), and `reference_seq` / `alignment()` were wrong. `complement()`
@@ -26,6 +53,19 @@ All notable changes to **SeqMat** are documented here. The format follows
   TIS/TTS (some MANE Select, e.g. CSDE1), which is what this bug produces. Needs a `genes.db` rebuild.
 
 ### Fixed
+- Mitochondrial and unplaced-scaffold transcripts read all-N sequence from UCSC FASTAs: Ensembl
+  `MT` is UCSC `chrM`, and `GL000194.1` is `chr14_GL000194v1_random`. Both now resolve.
+- Mitochondrial transcripts translate with the vertebrate mitochondrial code (UGA = Trp, AUA = Met,
+  AGA/AGG = stop); all 13 hg38 MT proteins now have their UniProt lengths.
+- Upgrading an existing install: a stale `prebuilt_data_base_url` in `config.json` (older versions
+  saved the legacy S3 URL) no longer replaces the mirror list, and a bare 3xx from a mirror falls
+  through to the next one. In `SEQMAT_DATA_DIR` mode, setup no longer refuses because the unused
+  config file lists the organism.
+- `seqmat setup --organism` accepts every supported organism (not only ones already present), and
+  `--path` defaults to `SEQMAT_DATA_DIR` when it is set.
+- `read_meta()` opens genes.db read-only instead of creating an empty file at a wrong path.
+- Packaging: SPDX `license = "MIT"` (setuptools ≥ 77), absolute README links so the PyPI page renders.
+- `protein_id` was always empty: Ensembl puts it on CDS rows, not the transcript row.
 - `save_seqmat()` always failed (NumPy appended `.npz` to the temp file name); `read_seqmat()` now restores
   `predicted_splicing`.
 - `mut_type` was `'snp'` for inserted bases and lost `'del'` for deleted ones after indel batches.
@@ -45,6 +85,10 @@ All notable changes to **SeqMat** are documented here. The format follows
 - `from_fasta*` honour a caller-supplied `name` and handle reads truncated at contig ends.
 
 ### Changed (performance)
+- FASTA handles are cached per (file, process, thread). Opening a bgzipped hg38 FASTA parses a ~1 MB
+  block index, which dominated per-exon fetches.
+- `SeqMat` records are 20 bytes per base instead of 27 (`mut_type` is `S3`, not `S10`); copies,
+  reverse-complement and splicing move 26% less memory.
 - Gene lookup by name uses the `genes.db` indexes: ~0.02 ms instead of ~47 ms per lookup on hg38.
 - SNP-only batches on minus-strand sequences no longer reverse-complement the array twice (~3x faster).
 - Indel batches insert all new bases with one `np.insert` (~2x faster for 50 indels on 50 kb).
@@ -192,7 +236,8 @@ Selected highlights from the pre-1.0 development history:
 - **0.1.47** — `cons_vector` fallback, optional flanking, clearer ref-mismatch message.
 - **0.1.45** — Pre-LMDB stable line; baseline for the production releases.
 
-[Unreleased]: https://github.com/nicolasalynn/seqmat/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/nicolasalynn/seqmat/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/nicolasalynn/seqmat/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/nicolasalynn/seqmat/releases/tag/v1.5.1
 [1.5.0]: https://github.com/nicolasalynn/seqmat/releases/tag/v1.5.0
 [1.4.0]: https://github.com/nicolasalynn/seqmat/releases/tag/v1.4.0

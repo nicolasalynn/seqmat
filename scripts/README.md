@@ -1,8 +1,28 @@
 # Scripts
 
-Helper scripts for maintainers: uploading prebuilt data to S3 and converting conservation format.
+Helper scripts for maintainers.
 
-## upload_prebuilt_to_s3.sh
+## publish_prebuilt.py
+
+Build `genes.db` (format 2), a bgzipped FASTA with `.fai`/`.gzi`, and a `manifest.json`
+(sha256 + size per file) from Ensembl/UCSC sources, then upload them to the Hugging Face
+dataset `nicolasalynn/shared-assets` under `seqmat/{organism}/`.
+
+```bash
+pip install huggingface_hub && hf auth login      # write token
+python scripts/publish_prebuilt.py --workdir ~/seqmat-build --organisms hg38 mm39
+python scripts/publish_prebuilt.py --workdir ~/seqmat-build --no-upload   # build only
+```
+
+To convert an existing format-1 `genes.db` without rebuilding (keeps its old annotation
+bugs, only changes the storage format):
+
+```python
+from seqmat.genes_db import convert_legacy
+convert_legacy("genes.db", "genes_v2.db")
+```
+
+## upload_prebuilt_to_s3.sh (legacy)
 
 Upload `genes.db`, FASTA, and conservation data to the SeqMat prebuilt S3 bucket (e.g. `seqmat-prebuilt-public`).
 

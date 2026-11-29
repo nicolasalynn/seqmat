@@ -7,7 +7,7 @@ import pysam
 import pytest
 
 from seqmat import Transcript
-from seqmat.seqmat import _fetch_fasta_region
+from seqmat.seqmat import clear_fasta_cache
 
 COMP = str.maketrans("ACGT", "TGCA")
 
@@ -19,10 +19,10 @@ def genome(tmp_path):
     fa = tmp_path / "toy.fa"
     fa.write_text(">chr1\n" + "\n".join(seq[i:i + 60] for i in range(0, len(seq), 60)) + "\n")
     pysam.faidx(str(fa))
-    _fetch_fasta_region.cache_clear()
+    clear_fasta_cache()
     with patch("seqmat.transcript.get_organism_config", return_value={"fasta_full_genome": str(fa)}):
         yield seq
-    _fetch_fasta_region.cache_clear()
+    clear_fasta_cache()
 
 
 def _plus(seq):
@@ -91,3 +91,22 @@ def test_unreadable_fasta_warns(genome, caplog):
         t.generate_pre_mrna()
     assert set(t.pre_mrna.seq) == {"N"}
     assert "all-N placeholder" in caplog.text
+
+
+def test_contig_names_map_mito_and_scaffolds(tmp_path):
+    import pysam
+    from seqmat.transcript import _contig_names
+    fa = tmp_path / "g.fa"
+    fa.write_text(">chrM\nACGT\n>chr14_GL000194v1_random\nACGT\n>chrUn_KI270742v1\nACGT\n")
+    pysam.faidx(str(fa))
+    assert "chrM" in _contig_names("MT", fa)
+    assert "chr14_GL000194v1_random" in _contig_names("GL000194.1", fa)
+    assert "chrUn_KI270742v1" in _contig_names("KI270742.1", fa)
+    assert _contig_names("12", fa) == ["chr12", "12"]
+
+
+def test_mito_code_used_for_mt_transcripts():
+    from seqmat.transcript import _translate, _MITO_CODON_TABLE
+    seq = "ATATGAAGA"  # AUA UGA AGA: Met Trp stop in table 2; Ile stop Arg in the standard code
+    assert _translate(seq) == "I*R"
+    assert _translate(seq, _MITO_CODON_TABLE) == "MW*"
