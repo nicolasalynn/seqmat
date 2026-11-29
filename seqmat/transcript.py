@@ -387,9 +387,30 @@ class Transcript:
 
         return self
 
+    def _coding_seq(self) -> str:
+        """Mature mRNA from the TIS to the transcript's 3' end, read 5'->3'.
+
+        Translation must be allowed to run past the annotated TTS: after a
+        frameshift or a stop-loss the real stop codon lies downstream of it.
+        """
+        m = self.mature_mrna
+        idx = m.index
+        # clone() slices by genomic index; on the minus strand "downstream"
+        # means lower coordinates.
+        region = m.clone(idx.min(), self.TIS) if self.rev else m.clone(self.TIS, idx.max())
+        return region.seq
+
     def generate_protein(self, inplace: bool = True) -> Union['Transcript', str]:
         """
-        Translate the ORF into a protein sequence.
+        Translate from the TIS to the first in-frame stop codon.
+
+        The stop is found on the (possibly mutated) mature mRNA, not taken from
+        the annotation: a nonsense or frameshift mutation truncates the protein
+        at the new stop, and a stop-loss reads on into the 3' UTR. If no stop is
+        reached before the end of the transcript, the protein runs to the end.
+
+        Known limitation: selenoproteins use an internal UGA (Sec) codon, which
+        is translated as a stop here, so their proteins come out truncated.
 
         Args:
             inplace: If True, store protein in self. Otherwise, return it
@@ -399,13 +420,12 @@ class Transcript:
         """
         if not self.protein_coding:
             return self if inplace else ""
+        if getattr(self, "mature_mrna", None) is None:
+            self.generate_mature_mrna()
 
-        # Translate the ORF to protein
-        orf_seq = self.orf
-        if isinstance(orf_seq, SeqMat):
-            protein = _translate(orf_seq.seq).strip('*')
-        else:
-            protein = ""
+        aa = _translate(self._coding_seq())
+        stop = aa.find("*")
+        protein = aa[:stop] if stop >= 0 else aa
 
         if inplace:
             self.protein = protein

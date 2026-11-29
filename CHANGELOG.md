@@ -6,6 +6,8 @@ All notable changes to **SeqMat** are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.6.0] — 2026-11-29
+
 ### Added
 - **genes.db format 2** (`seqmat.genes_db`): zlib-compressed JSON per gene instead of pickle,
   conservation vectors as raw float32 in their own table, and `chrm`/`gene_start`/`gene_end`/`rev`
@@ -23,6 +25,15 @@ All notable changes to **SeqMat** are documented here. The format follows
 - `seqmat.seqmat.clear_fasta_cache()`.
 
 ### Fixed — results may change (please read)
+- **Proteins stop at the first stop codon.** `generate_protein()` used to translate from the
+  annotated start to the annotated stop no matter what, so a frameshift or nonsense mutation gave a
+  full-length "protein" with internal `*`. It now translates the (mutated) mature mRNA from the start
+  codon to the first in-frame stop: nonsense and frameshift mutations truncate, and a stop-loss reads
+  on into the 3' UTR. Known limitation: selenoproteins (internal UGA = Sec) come out truncated.
+- **Prebuilt data rebuilt from Ensembl release 116** (hg38 and mm39; previously 111/112). Release
+  116 has about 2.6x more transcripts per gene than 111 (long-read annotation), so loops over all
+  transcripts of a gene do proportionally more work. Conservation covers the transcripts that existed
+  before; new isoforms have none.
 - **Minus-strand sequences.** `reverse_complement()` reversed the stored reference without
   complementing it. Any indel applied to a minus-strand `SeqMat` then marked almost every base as a
   SNP (`mutated_positions`, `mut_type`), and `reference_seq` / `alignment()` were wrong. `complement()`
@@ -221,7 +232,8 @@ Selected highlights from the pre-1.0 development history:
 - **0.1.47** — `cons_vector` fallback, optional flanking, clearer ref-mismatch message.
 - **0.1.45** — Pre-LMDB stable line; baseline for the production releases.
 
-[Unreleased]: https://github.com/nicolasalynn/seqmat/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/nicolasalynn/seqmat/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/nicolasalynn/seqmat/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/nicolasalynn/seqmat/releases/tag/v1.5.1
 [1.5.0]: https://github.com/nicolasalynn/seqmat/releases/tag/v1.5.0
 [1.4.0]: https://github.com/nicolasalynn/seqmat/releases/tag/v1.4.0
