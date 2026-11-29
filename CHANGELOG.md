@@ -53,6 +53,10 @@ All notable changes to **SeqMat** are documented here. The format follows
   TIS/TTS (some MANE Select, e.g. CSDE1), which is what this bug produces. Needs a `genes.db` rebuild.
 
 ### Fixed
+- Mitochondrial and unplaced-scaffold transcripts read all-N sequence from UCSC FASTAs: Ensembl
+  `MT` is UCSC `chrM`, and `GL000194.1` is `chr14_GL000194v1_random`. Both now resolve.
+- Mitochondrial transcripts translate with the vertebrate mitochondrial code (UGA = Trp, AUA = Met,
+  AGA/AGG = stop); all 13 hg38 MT proteins now have their UniProt lengths.
 - Upgrading an existing install: a stale `prebuilt_data_base_url` in `config.json` (older versions
   saved the legacy S3 URL) no longer replaces the mirror list, and a bare 3xx from a mirror falls
   through to the next one. In `SEQMAT_DATA_DIR` mode, setup no longer refuses because the unused

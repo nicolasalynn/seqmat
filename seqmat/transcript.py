@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
 
 from .config import get_default_organism, get_organism_config
-from .seqmat import SeqMat, _fetch_fasta_region
+from .seqmat import SeqMat, _fasta_handle, _fetch_fasta_region
 
 _log = logging.getLogger(__name__)
 
@@ -33,12 +33,18 @@ _CODON_TABLE = {
 }
 
 
-def _translate(seq: str) -> str:
-    """Translate a nucleotide sequence to protein using the standard codon table."""
+# NCBI table 2 (vertebrate mitochondrial): UGA = Trp, AUA = Met, AGA/AGG = stop.
+_MITO_CODON_TABLE = {**_CODON_TABLE, 'TGA': 'W', 'ATA': 'M', 'AGA': '*', 'AGG': '*'}
+_MITO_CONTIGS = {"MT", "M", "chrM", "chrMT"}
+
+
+def _translate(seq: str, table: Optional[Dict[str, str]] = None) -> str:
+    """Translate a nucleotide sequence to protein (standard codon table by default)."""
+    table = table or _CODON_TABLE
     seq = seq.upper()
     # Trim to multiple of 3 (avoids partial-codon warnings)
     trimmed = seq[:len(seq) - len(seq) % 3] if len(seq) % 3 else seq
-    return ''.join(_CODON_TABLE.get(trimmed[i:i+3], 'X') for i in range(0, len(trimmed), 3))
+    return ''.join(table.get(trimmed[i:i+3], 'X') for i in range(0, len(trimmed), 3))
 
 
 class Transcript:
@@ -241,8 +247,7 @@ class Transcript:
         raw_chr = str(self.chrm).strip().removeprefix("chr")
         if not raw_chr:
             raise ValueError(f"{self!r} has no chromosome (chrm={self.chrm!r})")
-        # UCSC FASTAs name contigs "chr1"; Ensembl FASTAs name them "1". Try both.
-        return Path(fasta_path), [f"chr{raw_chr}", raw_chr]
+        return Path(fasta_path), _contig_names(raw_chr, Path(fasta_path))
 
     def _region(self, upstream: int, downstream: int,
                 region_start: Optional[int], region_end: Optional[int]) -> Tuple[int, int]:
@@ -409,6 +414,8 @@ class Transcript:
         at the new stop, and a stop-loss reads on into the 3' UTR. If no stop is
         reached before the end of the transcript, the protein runs to the end.
 
+        Mitochondrial transcripts use the vertebrate mitochondrial code.
+
         Known limitation: selenoproteins use an internal UGA (Sec) codon, which
         is translated as a stop here, so their proteins come out truncated.
 
@@ -423,9 +430,12 @@ class Transcript:
         if getattr(self, "mature_mrna", None) is None:
             self.generate_mature_mrna()
 
-        aa = _translate(self._coding_seq())
+        mito = str(self.chrm) in _MITO_CONTIGS
+        aa = _translate(self._coding_seq(), _MITO_CODON_TABLE if mito else None)
         stop = aa.find("*")
         protein = aa[:stop] if stop >= 0 else aa
+        if mito and protein:
+            protein = "M" + protein[1:]  # mito alternative starts (AUU, AUC, GUG) initiate with Met
 
         if inplace:
             self.protein = protein
@@ -434,3 +444,20 @@ class Transcript:
             return self
         
         return protein
+
+
+def _contig_names(raw_chr: str, fasta_path: Path) -> List[str]:
+    """FASTA contig names to try for an Ensembl chromosome name.
+
+    UCSC FASTAs name contigs "chr1", Ensembl FASTAs "1". Two Ensembl names don't
+    map by prefix: the mitochondrion ("MT" is UCSC "chrM") and unplaced/unlocalized
+    scaffolds ("GL000194.1" is UCSC "chr14_GL000194v1_random" or "chrUn_GL000194v1").
+    """
+    names = [f"chr{raw_chr}", raw_chr]
+    if raw_chr in ("MT", "M"):
+        names += ["chrM", "MT", "M"]
+    elif "." in raw_chr:
+        tag = "_" + raw_chr.replace(".", "v")
+        names += [r for r in _fasta_handle(str(fasta_path)).references
+                  if r.endswith(tag) or r.endswith(tag + "_random") or r.endswith(tag + "_alt")]
+    return list(dict.fromkeys(names))
