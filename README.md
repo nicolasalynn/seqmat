@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="docs/assets/logo.svg" alt="SeqMat" width="540">
+  <img src="https://raw.githubusercontent.com/nicolasalynn/seqmat/main/docs/assets/logo.svg" alt="SeqMat" width="540">
 </p>
 
 [![PyPI](https://img.shields.io/pypi/v/seqmat.svg)](https://pypi.org/project/seqmat/)
 [![Python](https://img.shields.io/pypi/pyversions/seqmat.svg)](https://pypi.org/project/seqmat/)
 [![Tests](https://github.com/nicolasalynn/seqmat/actions/workflows/test.yml/badge.svg)](https://github.com/nicolasalynn/seqmat/actions/workflows/test.yml)
 [![codecov](https://codecov.io/gh/nicolasalynn/seqmat/branch/main/graph/badge.svg)](https://codecov.io/gh/nicolasalynn/seqmat)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/nicolasalynn/seqmat/blob/main/LICENSE)
 [![Downloads](https://static.pepy.tech/badge/seqmat/month)](https://pepy.tech/project/seqmat)
 
 A small Python library for **variant-effect and splicing workflows** — the kind where keeping a genomic coordinate and the original reference attached to each base is most of the value.
@@ -35,8 +35,8 @@ seq.mutations
 
 Worked examples:
 
-- [KRAS G12D — coordinate to protein](examples/kras_g12d_analysis.ipynb): chromosome coordinate → mature mRNA → protein, comparing wild type to the G12D mutant.
-- [SeqMat vs Biopython, side by side](examples/seqmat_vs_biopython.ipynb): the same tasks in both libraries, with timings, calling out where each one wins.
+- [KRAS G12D — coordinate to protein](https://github.com/nicolasalynn/seqmat/blob/main/examples/kras_g12d_analysis.ipynb): chromosome coordinate → mature mRNA → protein, comparing wild type to the G12D mutant.
+- [SeqMat vs Biopython, side by side](https://github.com/nicolasalynn/seqmat/blob/main/examples/seqmat_vs_biopython.ipynb): the same tasks in both libraries, with timings, calling out where each one wins.
 
 ---
 
@@ -55,7 +55,7 @@ Reach for Biopython (or another tool) when:
 - You need maximum throughput on raw byte operations — reverse-complement on long chromosomes, mass translations, big alignment passes. SeqMat's structured-array overhead is real and `Bio.Seq` will win.
 - You're doing batch interval-set algebra over many feature tables — that's PyRanges' job.
 
-The two libraries compose. Many real pipelines load FASTA via Biopython, do byte-level work in `Bio.Seq`, and reach for SeqMat where coordinate tracking and mutation history would otherwise be hand-written. See [examples/seqmat_vs_biopython.ipynb](examples/seqmat_vs_biopython.ipynb) for a head-to-head.
+The two libraries compose. Many real pipelines load FASTA via Biopython, do byte-level work in `Bio.Seq`, and reach for SeqMat where coordinate tracking and mutation history would otherwise be hand-written. See [examples/seqmat_vs_biopython.ipynb](https://github.com/nicolasalynn/seqmat/blob/main/examples/seqmat_vs_biopython.ipynb) for a head-to-head.
 
 ---
 
@@ -175,7 +175,7 @@ If your hot path is one of these and you don't need coordinates or history attac
 
 ### Implementation notes
 
-NumPy structured arrays, LUT-based complement, `np.searchsorted` on sorted exon and gene-start coordinates, FASTA range-scoped reads, copy-on-write `clone()`. See [`seqmat/seqmat.py`](seqmat/seqmat.py) and [`seqmat/locator.py`](seqmat/locator.py).
+NumPy structured arrays, LUT-based complement, `np.searchsorted` on sorted exon and gene-start coordinates, FASTA range-scoped reads, copy-on-write `clone()`. See [`seqmat/seqmat.py`](https://github.com/nicolasalynn/seqmat/blob/main/seqmat/seqmat.py) and [`seqmat/locator.py`](https://github.com/nicolasalynn/seqmat/blob/main/seqmat/locator.py).
 
 ## Command-line interface
 
@@ -196,7 +196,7 @@ By default `seqmat setup` downloads prebuilt `genes.db` and a bgzipped FASTA fro
 seqmat setup --organism hg38 --build-from-sources
 ```
 
-Custom organisms, mirror buckets, ephemeral environments (Docker / Run.ai), shared multi-user installs, and the full configuration system are documented in [docs/SETUP.md](docs/SETUP.md).
+Custom organisms, mirror buckets, ephemeral environments (Docker / Run.ai), shared multi-user installs, and the full configuration system are documented in [docs/SETUP.md](https://github.com/nicolasalynn/seqmat/blob/main/docs/SETUP.md).
 
 ## API at a glance
 
@@ -229,7 +229,7 @@ Python ≥ 3.10. Core deps: `numpy`, `pandas`, `pyarrow`, `pysam`, `platformdirs
 
 ## Roadmap
 
-[ROADMAP.md](ROADMAP.md) — what's coming, what isn't, and why. The headline themes: VCF + per-patient `Patient` / `Cohort` objects with lazy region-scoped variant application, reference-build-aware coordinate conversion, and splicing-impact integration.
+[ROADMAP.md](https://github.com/nicolasalynn/seqmat/blob/main/ROADMAP.md) — what's coming, what isn't, and why. The headline themes: VCF + per-patient `Patient` / `Cohort` objects with lazy region-scoped variant application, reference-build-aware coordinate conversion, and splicing-impact integration.
 
 ## Contributing
 
@@ -237,7 +237,7 @@ PRs welcome. Run the test suite with `pytest tests/`. Comparative benchmarks are
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/nicolasalynn/seqmat/blob/main/LICENSE).
 
 ## Citation
 

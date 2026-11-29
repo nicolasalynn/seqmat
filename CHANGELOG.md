@@ -42,6 +42,14 @@ All notable changes to **SeqMat** are documented here. The format follows
   TIS/TTS (some MANE Select, e.g. CSDE1), which is what this bug produces. Needs a `genes.db` rebuild.
 
 ### Fixed
+- Upgrading an existing install: a stale `prebuilt_data_base_url` in `config.json` (older versions
+  saved the legacy S3 URL) no longer replaces the mirror list, and a bare 3xx from a mirror falls
+  through to the next one. In `SEQMAT_DATA_DIR` mode, setup no longer refuses because the unused
+  config file lists the organism.
+- `seqmat setup --organism` accepts every supported organism (not only ones already present), and
+  `--path` defaults to `SEQMAT_DATA_DIR` when it is set.
+- `read_meta()` opens genes.db read-only instead of creating an empty file at a wrong path.
+- Packaging: SPDX `license = "MIT"` (setuptools ≥ 77), absolute README links so the PyPI page renders.
 - `protein_id` was always empty: Ensembl puts it on CDS rows, not the transcript row.
 - `save_seqmat()` always failed (NumPy appended `.npz` to the temp file name); `read_seqmat()` now restores
   `predicted_splicing`.
