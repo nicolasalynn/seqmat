@@ -1,6 +1,6 @@
-# NumPy 2 and pandas 2.x supported; pyarrow>=15 works with NumPy 2 (gtfparse removed)
+# NumPy 2 and pandas 2.x and 3.x supported; pyarrow>=15 works with NumPy 2 (gtfparse removed)
 numpy>=1.20.0,<3
-pandas>=2.2.0,<3
+pandas>=2.2.0,<4
 pyarrow>=15.0.0
 pysam>=0.19.0
 platformdirs>=3.0.0
