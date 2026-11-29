@@ -3,27 +3,29 @@
 Public:
 - :func:`download`, :func:`download_and_ungzip`
 - :func:`download_genome_data`, :func:`download_prebuilt_data`
-- :class:`PrebuiltDataUnavailableError` (alias of :class:`DataUnavailableError`)
 """
 from __future__ import annotations
 
 import gzip
 import logging
+import os
 import shutil
 from pathlib import Path
 from typing import Dict, Optional
-
-import requests
-from tqdm import tqdm
+from urllib.error import HTTPError
+from urllib.request import urlopen
 
 from .config import DEFAULT_ORGANISM_DATA, get_prebuilt_data_base_url
-from .errors import DataUnavailableError, PrebuiltDataUnavailableError
+from .errors import DataUnavailableError
 
 _log = logging.getLogger(__name__)
 
+# Seconds without any data before a download is abandoned (urlopen otherwise waits forever).
+_TIMEOUT = 60
+
 
 def download(external_url: str, local_path: Path, skip_existing: bool = False) -> Path:
-    """Download a file from URL to local path. Streams in 8 KiB chunks with a progress bar."""
+    """Download a file from URL into directory ``local_path``. Raises ``HTTPError`` on 4xx/5xx."""
     local_file = Path(external_url).name
     local_file_path = Path(local_path) / local_file
 
@@ -32,22 +34,26 @@ def download(external_url: str, local_path: Path, skip_existing: bool = False) -
         return local_file_path
 
     _log.info("Downloading %s", external_url)
-    response = requests.get(external_url, stream=True)
-    response.raise_for_status()
-    total_size = int(response.headers.get("content-length", 0))
-    block_size = 8192
-    with open(local_file_path, "wb") as f, tqdm(total=total_size, unit="iB", unit_scale=True) as pbar:
-        for chunk in response.iter_content(block_size):
-            if chunk:
-                f.write(chunk)
-                pbar.update(len(chunk))
+    # Stream into a .part file and rename only once complete. Otherwise an
+    # interrupted download leaves a truncated file under the final name, which
+    # `--pickup` (skip_existing) then happily treats as finished.
+    part = local_file_path.with_name(local_file_path.name + ".part")
+    try:
+        with urlopen(external_url, timeout=_TIMEOUT) as response, open(part, "wb") as f:
+            shutil.copyfileobj(response, f, 1 << 20)
+        os.replace(part, local_file_path)
+    finally:
+        part.unlink(missing_ok=True)
+    _log.info("Wrote %s (%.1f MB)", local_file_path.name, local_file_path.stat().st_size / 1e6)
     return local_file_path
 
 
 def download_and_ungzip(external_url: str, local_path: Path, skip_existing: bool = False) -> Path:
     """Download a gzipped file and decompress it, leaving only the plain file behind."""
     local_file = Path(external_url).name
-    output_file = Path(local_path) / local_file.rstrip(".gz")
+    # removesuffix, not rstrip: rstrip(".gz") strips any trailing '.', 'g', 'z'
+    # characters ("x.gz.gz" -> "x", "log.gz" -> "lo").
+    output_file = Path(local_path) / local_file.removesuffix(".gz")
 
     if skip_existing and output_file.exists():
         _log.info("Uncompressed file already exists: %s", output_file.name)
@@ -56,8 +62,13 @@ def download_and_ungzip(external_url: str, local_path: Path, skip_existing: bool
     gzipped_file = download(external_url, local_path, skip_existing=skip_existing)
     if gzipped_file.suffix == ".gz" and not output_file.exists():
         _log.info("Decompressing %s", gzipped_file.name)
-        with gzip.open(gzipped_file, "rb") as f_in, open(output_file, "wb") as f_out:
-            shutil.copyfileobj(f_in, f_out)
+        part = output_file.with_name(output_file.name + ".part")
+        try:
+            with gzip.open(gzipped_file, "rb") as f_in, open(part, "wb") as f_out:
+                shutil.copyfileobj(f_in, f_out, 1 << 20)
+            os.replace(part, output_file)
+        finally:
+            part.unlink(missing_ok=True)
         gzipped_file.unlink()
     return output_file
 
@@ -165,19 +176,12 @@ def download_prebuilt_data(
             if is_gz:
                 return download_and_ungzip(url, dest_dir, skip_existing=skip_existing)
             return download(url, dest_dir, skip_existing=skip_existing)
-        except requests.HTTPError as e:
-            if e.response is not None and e.response.status_code == 404:
+        except HTTPError as e:
+            if e.code == 404:
                 raise DataUnavailableError(
                     f"Prebuilt data not found at {url}. "
                     "Upload genes.db and FASTA to the S3 bucket, or run setup with "
                     "--build-from-sources to generate data from GTF/FASTA sources."
-                ) from e
-            raise
-        except Exception as e:
-            if "404" in str(e).lower() or "not found" in str(e).lower():
-                raise DataUnavailableError(
-                    f"Prebuilt data not found for {organism}. "
-                    "Run setup with --build-from-sources to generate data from GTF/FASTA sources."
                 ) from e
             raise
 
@@ -191,11 +195,10 @@ def download_prebuilt_data(
     else:
         try:
             files["fasta_file"] = _download_or_raise(fasta_gz_url, base_path, is_gz=True)
-        except (OSError, requests.HTTPError) as e:
-            is_404_403 = (
-                isinstance(e, requests.HTTPError)
-                and e.response is not None
-                and e.response.status_code in (403, 404)
+        except (OSError, DataUnavailableError) as e:
+            # .fa.gz missing (403/404) or not actually gzipped → try the plain .fa.
+            is_404_403 = isinstance(e, DataUnavailableError) or (
+                isinstance(e, HTTPError) and e.code == 403
             )
             is_not_gzip = isinstance(e, OSError) and (
                 "not a gzipped" in str(e).lower() or "bad gzip" in str(e).lower()
@@ -223,6 +226,5 @@ __all__ = [
     "download_and_ungzip",
     "download_genome_data",
     "download_prebuilt_data",
-    "PrebuiltDataUnavailableError",
     "DataUnavailableError",
 ]

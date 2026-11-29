@@ -6,8 +6,6 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
-from ._io import unload_pickle
-
 
 def load_conservation(path: Union[str, Path]) -> Dict[str, Any]:
     """Load conservation scores from a ``.db`` (SQLite) or ``.pkl`` file.
@@ -28,7 +26,7 @@ def load_conservation(path: Union[str, Path]) -> Dict[str, Any]:
         finally:
             conn.close()
         return out
-    data = unload_pickle(path)
+    data = pickle.loads(path.read_bytes())
     if not isinstance(data, dict):
         raise ValueError("Conservation pickle must be a dict[transcript_id] -> {scores, seq}")
     return data
@@ -46,7 +44,7 @@ def convert_conservation_pkl_to_db(
     db_path = Path(db_path) if db_path is not None else pkl_path.with_suffix(".db")
     if db_path.exists():
         db_path.unlink()
-    data = unload_pickle(pkl_path)
+    data = pickle.loads(pkl_path.read_bytes())
     if not isinstance(data, dict):
         raise ValueError("Conservation pickle must be a dict[transcript_id] -> {scores, seq}")
     conn = sqlite3.connect(str(db_path))

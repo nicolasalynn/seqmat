@@ -1,13 +1,12 @@
 """Gene class for representing genomic genes with associated transcripts"""
 import logging
 from collections import Counter
-from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
-from ._io import unload_pickle
 from .config import get_default_organism, get_organism_config
-from .errors import GeneNotFoundError, OrganismNotConfiguredError
+from .errors import DataUnavailableError, GeneNotFoundError, OrganismNotConfiguredError
 from .locator import PosArg, gene_names_at_position
+from .sqlite_store import get_genes_db_path, load_gene_from_sqlite
 from .transcript import Transcript
 
 _log = logging.getLogger(__name__)
@@ -72,37 +71,18 @@ class Gene:
 
     @classmethod
     def _load_dict(cls, gene_name: str, organism: str) -> Optional[Dict[str, Any]]:
-        """Load the raw gene dict from LMDB → SQLite → per-gene pickle, in that order.
-
-        Returns ``None`` when the gene isn't found in any backend.
-        """
+        """Load the raw gene dict from ``genes.db``. Returns ``None`` when the gene isn't found."""
         try:
-            from .lmdb_store import load_gene_from_lmdb
-            data = load_gene_from_lmdb(gene_name, organism)
-            if data is not None:
-                return data
-        except ImportError:
-            pass
-        try:
-            from .sqlite_store import load_gene_from_sqlite
-            data = load_gene_from_sqlite(gene_name, organism)
-            if data is not None:
-                return data
-        except ImportError:
-            pass
-        try:
-            config = get_organism_config(organism)
+            get_organism_config(organism)
         except ValueError as exc:
             raise OrganismNotConfiguredError(
                 f"Organism '{organism}' not configured. Run setup_genomics_data() first."
             ) from exc
-        mrna_path = Path(config["MRNA_PATH"])
-        if mrna_path.exists():
-            for biotype_dir in mrna_path.iterdir():
-                if biotype_dir.is_dir():
-                    for pkl in biotype_dir.glob(f"*_{gene_name}.pkl"):
-                        return unload_pickle(pkl)
-        return None
+        if get_genes_db_path(organism) is None:
+            raise DataUnavailableError(
+                f"genes.db for organism '{organism}' is missing. Run `seqmat setup` again."
+            )
+        return load_gene_from_sqlite(gene_name, organism)
 
     @classmethod
     def get(cls, gene_name: str, organism: Optional[str] = None) -> 'Gene':
@@ -110,7 +90,8 @@ class Gene:
 
         Raises:
             OrganismNotConfiguredError: when the organism has no data set up.
-            GeneNotFoundError: when the organism is configured but the gene is missing.
+            DataUnavailableError: when the organism is configured but genes.db is missing.
+            GeneNotFoundError: when genes.db exists but the gene isn't in it.
         """
         if organism is None:
             organism = get_default_organism()
@@ -132,17 +113,13 @@ class Gene:
     def from_file(cls, gene_name: str, organism: Optional[str] = None) -> Optional['Gene']:
         """Load a gene by name, returning ``None`` if not found.
 
-        Load order: LMDB (if installed) → SQLite (``genes.db``) → per-gene pickle files.
         Prefer :meth:`get` if you'd rather have a typed exception than ``None``.
         """
         if organism is None:
             organism = get_default_organism()
         try:
             return cls.get(gene_name, organism=organism)
-        except OrganismNotConfiguredError as exc:
-            _log.warning("%s", exc)
-            return None
-        except GeneNotFoundError as exc:
+        except (OrganismNotConfiguredError, DataUnavailableError, GeneNotFoundError) as exc:
             _log.warning("%s", exc)
             return None
 
@@ -195,17 +172,39 @@ class Gene:
 
     @property
     def primary_transcript(self) -> Optional[str]:
-        """Primary transcript ID, or first protein-coding transcript, or None."""
+        """ID of the gene's primary transcript, or ``None``.
+
+        Resolution order:
+
+        1. a transcript flagged ``primary_transcript`` in genes.db;
+        2. the transcript tagged ``MANE_Select``;
+        3. the transcript tagged ``Ensembl_canonical``;
+        4. the first protein-coding transcript.
+
+        Steps 2-3 matter for genes.db files built before 1.5.2: the GTF parser
+        kept only the *last* ``tag`` attribute of each line, so the
+        ``primary_transcript`` flag is missing for ~96% of protein-coding genes
+        (KRAS, TP53, BRCA1, ...). The last tag is still ``MANE_Select`` for
+        those transcripts, so step 2 recovers the right answer.
+        """
         if hasattr(self, "_primary_transcript"):
             return self._primary_transcript
-        primary = [k for k, v in self.transcripts.items() if v.get("primary_transcript")]
-        if primary:
-            self._primary_transcript = primary[0]
-            return self._primary_transcript
-        protein_coding = [k for k, v in self.transcripts.items()
-                         if v.get("transcript_biotype") == "protein_coding"]
-        if protein_coding:
-            self._primary_transcript = protein_coding[0]
-            return self._primary_transcript
-        self._primary_transcript = None
+        self._primary_transcript = self._resolve_primary_transcript()
+        return self._primary_transcript
+
+    def _resolve_primary_transcript(self) -> Optional[str]:
+        def tags(v: Dict[str, Any]) -> set:
+            t = v.get("tag") or ""
+            return set(t.split(",")) if isinstance(t, str) else set(t)
+
+        items = self.transcripts.items()
+        for pick in (
+            lambda v: bool(v.get("primary_transcript")),
+            lambda v: "MANE_Select" in tags(v),
+            lambda v: "Ensembl_canonical" in tags(v),
+            lambda v: v.get("transcript_biotype") == "protein_coding",
+        ):
+            for tid, v in items:
+                if pick(v):
+                    return tid
         return None

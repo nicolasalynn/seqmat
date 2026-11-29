@@ -6,7 +6,6 @@ this module wires them together for the ``seqmat setup`` CLI command.
 from __future__ import annotations
 
 import logging
-import os
 from multiprocessing import cpu_count
 from pathlib import Path
 from typing import Optional
@@ -19,53 +18,11 @@ from .config import (
     save_config,
 )
 from .conservation import load_conservation
-from .download import (
-    PrebuiltDataUnavailableError,
-    download_genome_data,
-    download_prebuilt_data,
-)
+from .download import download_genome_data, download_prebuilt_data
+from .errors import DataUnavailableError
 from .gtf import retrieve_and_parse_ensembl_annotations
 
 _log = logging.getLogger(__name__)
-
-
-def _shell_config_path() -> Optional[Path]:
-    """Path to the user's shell config file. Prefer ``~/.zshrc`` when ``$SHELL`` contains ``zsh``."""
-    home = Path.home()
-    shell = os.environ.get("SHELL", "")
-    rc = home / (".zshrc" if "zsh" in shell else ".bashrc")
-    if rc.exists():
-        return rc
-    other = home / ".zshrc" if rc.name == ".bashrc" else home / ".bashrc"
-    return other if other.exists() else rc
-
-
-def _append_seqmat_env_to_shell(data_root: Path, organism: str) -> None:
-    """Append ``SEQMAT_DATA_DIR`` / ``SEQMAT_DEFAULT_ORGANISM`` to the user's shell rc, idempotently."""
-    rc = _shell_config_path()
-    if not rc or not rc.is_file():
-        return
-    try:
-        text = rc.read_text()
-    except OSError:
-        return
-    if "SEQMAT_DATA_DIR" in text:
-        return
-    block = (
-        "\n# SeqMat config-less data root (added by seqmat setup)\n"
-        f'export SEQMAT_DATA_DIR="{data_root}"\n'
-        f'export SEQMAT_DEFAULT_ORGANISM="{organism}"\n'
-    )
-    try:
-        with open(rc, "a") as f:
-            f.write(block)
-        _log.info(
-            "Added SEQMAT_DATA_DIR and SEQMAT_DEFAULT_ORGANISM to %s. "
-            "Restart your shell or run: source %s",
-            rc, rc,
-        )
-    except OSError:
-        pass
 
 
 def setup_genomics_data(
@@ -75,7 +32,7 @@ def setup_genomics_data(
     pickup: bool = False,
     n_jobs: Optional[int] = None,
     from_prebuilt: bool = True,
-) -> None:
+) -> bool:
     """Set up genomics data for a specific organism.
 
     Args:
@@ -87,13 +44,16 @@ def setup_genomics_data(
         n_jobs: Workers for GTF parsing (default: CPU count - 1). ``1`` is serial.
         from_prebuilt: When ``True`` (default), download prebuilt ``genes.db`` + FASTA from S3.
             When ``False``, download GTF/FASTA from Ensembl/UCSC and build ``genes.db`` locally.
+
+    Returns:
+        ``True`` if data was set up, ``False`` if setup was skipped because the organism
+        is already configured or the target directory is not empty.
     """
     if organism is None:
         organism = get_default_organism()
     base_path = Path(basepath) / organism
 
     config_paths = {
-        "CHROM_SOURCE": str(base_path),
         "MRNA_PATH": str(base_path),
         "MISSPLICING_PATH": str(base_path / "missplicing"),
         "ONCOSPLICE_PATH": str(base_path / "oncosplice"),
@@ -107,14 +67,14 @@ def setup_genomics_data(
             "Organism %s already configured. Use force=True to overwrite or pickup=True to resume.",
             organism,
         )
-        return
+        return False
 
     if base_path.exists() and any(base_path.iterdir()) and not force and not pickup:
         _log.warning(
             "Directory %s not empty. Use force=True to overwrite or pickup=True to resume.",
             base_path,
         )
-        return
+        return False
 
     _log.info("Setting up genomics data in %s", base_path)
     base_path.mkdir(parents=True, exist_ok=True)
@@ -123,7 +83,7 @@ def setup_genomics_data(
         _log.info("Downloading prebuilt data for %s from S3...", organism)
         try:
             files = download_prebuilt_data(organism, base_path, skip_existing=pickup)
-        except PrebuiltDataUnavailableError as e:
+        except DataUnavailableError as e:
             _log.error("%s", e)
             raise
         config_paths["fasta_full_genome"] = str(files["fasta_file"])
@@ -163,8 +123,8 @@ def setup_genomics_data(
         _log.info("Configuration saved to: %s", CONFIG_FILE)
     else:
         _log.info("SEQMAT_DATA_DIR is set; no config file written.")
-    _append_seqmat_env_to_shell(Path(basepath).resolve(), organism)
     _log.info("Successfully set up genomics data for %s in %s", organism, basepath)
+    return True
 
 
 def set_fasta_path(fasta_path: str, organism: Optional[str] = None) -> None:

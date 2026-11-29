@@ -9,7 +9,7 @@ pip install seqmat
 seqmat setup                              # downloads prebuilt hg38 data (~4 GB)
 ```
 
-`seqmat setup` appends two lines to your shell rc (`SEQMAT_DATA_DIR`, `SEQMAT_DEFAULT_ORGANISM`). After that, future sessions are config-less.
+`seqmat setup` records the data paths in `config.json`, so future sessions find the data automatically. For config-less mode, `export SEQMAT_DATA_DIR=<path>` yourself (see below).
 
 ## Configuration resolution
 
@@ -125,7 +125,6 @@ config = load_config()
 config["custom_genome"] = {
     "BASE": str(base),
     "MRNA_PATH": str(base),
-    "CHROM_SOURCE": str(base),
     "genes_db": str(base / "genes.db"),
     "fasta_full_genome": str(base / "custom_genome.fa"),
 }

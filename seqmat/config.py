@@ -77,12 +77,6 @@ DEFAULT_ORGANISM_DATA = {
 
 DEFAULT_SETTINGS = {
     'default_organism': 'hg38',
-    'directory_structure': {
-        'chromosomes': 'chromosomes',
-        'annotations': 'annotations'
-    },
-    'gene_lmdb_path': None,
-    'gene_lmdb_local_staging': False,
     'prebuilt_data_base_url': None,
 }
 
@@ -118,7 +112,7 @@ def get_default_organism() -> str:
     config = load_config()
     return config.get('default_organism', DEFAULT_SETTINGS['default_organism'])
 
-NON_ORGANISM_KEYS = {"default_organism", "directory_structure", "gene_lmdb_path", "gene_lmdb_local_staging", "prebuilt_data_base_url"}
+NON_ORGANISM_KEYS = {"default_organism", "prebuilt_data_base_url"}
 
 
 def get_available_organisms() -> List[str]:
@@ -136,6 +130,18 @@ def get_available_organisms() -> List[str]:
     return sorted(configured_organisms | default_organisms)
 
 
+def get_configured_organisms() -> List[str]:
+    """Organism IDs that are actually set up (unlike :func:`get_available_organisms`,
+    which also lists the built-in hg38/mm39 so they can be offered by ``seqmat setup``)."""
+    base = get_data_base()
+    if base is not None:
+        return sorted(d.name for d in base.iterdir() if d.is_dir() and (d / "genes.db").exists())
+    config = load_config()
+    return sorted(
+        k for k, v in config.items() if k not in NON_ORGANISM_KEYS and isinstance(v, dict)
+    )
+
+
 def get_organism_info(organism: str) -> Dict[str, Any]:
     """Organism metadata (name, URLs) from DEFAULT_ORGANISM_DATA; paths from get_organism_config in config-less mode."""
     if organism in DEFAULT_ORGANISM_DATA:
@@ -144,12 +150,7 @@ def get_organism_info(organism: str) -> Dict[str, Any]:
         return {"name": organism, "urls": {}}
     config = load_config()
     if organism in config and isinstance(config[organism], dict):
-        org_config = config[organism]
-        if organism in DEFAULT_ORGANISM_DATA:
-            out = DEFAULT_ORGANISM_DATA[organism].copy()
-            out.update(org_config)
-            return out
-        return org_config
+        return config[organism]
     raise ValueError(f"Organism '{organism}' not configured. Available: {get_available_organisms()}")
 
 
@@ -159,11 +160,10 @@ def _organism_config_from_data_base(organism: str, base: Path) -> Dict[str, Path
     if not org_path.exists():
         raise ValueError(f"Organism '{organism}' not found under {base}. Run setup_genomics_data() first.")
     # Fasta: single .fa file in organism dir (from setup)
-    fa_files = list(org_path.glob("*.fa"))
+    fa_files = sorted(org_path.glob("*.fa"))  # sorted: glob order is filesystem-dependent
     config = {
         "BASE": org_path,
         "MRNA_PATH": org_path,
-        "CHROM_SOURCE": org_path,
         "genes_db": org_path / "genes.db",
         "MISSPLICING_PATH": org_path / "missplicing",
         "ONCOSPLICE_PATH": org_path / "oncosplice",
@@ -196,11 +196,6 @@ def get_organism_config(organism: Optional[str] = None) -> Dict[str, Path]:
         if base_or_mrna is not None:
             out["genes_db"] = Path(base_or_mrna) / "genes.db"
     return out
-
-def get_directory_config() -> Dict[str, str]:
-    """Return directory_structure (e.g. chromosomes, annotations folder names)."""
-    config = load_config()
-    return config.get('directory_structure', DEFAULT_SETTINGS['directory_structure'])
 
 def get_data_dir() -> Path:
     """Return user data directory for seqmat (platformdirs)."""

@@ -1,43 +1,122 @@
 #!/usr/bin/env python3
-"""SeqMat CLI: setup, organisms, summary, biotypes, count, list, search, info, build-lmdb, test."""
+"""SeqMat CLI: setup, organisms, summary, biotypes, count, list, search, info, test."""
 
 import argparse
 import sys
+from pathlib import Path
 
 from .config import (
     get_available_organisms,
+    get_configured_organisms,
     get_default_organism,
     get_data_dir,
+    get_organism_config,
     get_organism_info as get_organism_config_info,
 )
-from .lmdb_store import build_lmdb
-from .utils import (
-    setup_genomics_data,
-    print_data_summary,
-    list_available_organisms,
-    list_supported_organisms,
-    list_gene_biotypes,
+from .data_setup import setup_genomics_data
+from .discovery import (
     count_genes,
     get_gene_list,
-    search_genes,
     get_organism_info,
-    test_installation,
+    list_available_organisms,
+    list_gene_biotypes,
+    print_data_summary,
+    search_genes,
 )
+from .errors import DataUnavailableError
+
+
+def test_installation(organism: str = None, verbose: bool = True) -> dict:
+    """Smoke-test a SeqMat installation against a configured organism.
+
+    Returns a dict with ``tests_passed``, ``tests_failed``, ``errors``, ``warnings``.
+    Hits the full stack: config, gene listing, ``Gene.from_file``,
+    ``Gene.from_position``, and ``SeqMat`` mutation/complement.
+    """
+    from .gene import Gene
+    from .seqmat import SeqMat
+
+    if organism is None:
+        organism = get_default_organism()
+
+    results = {"organism": organism, "tests_passed": 0, "tests_failed": 0, "errors": [], "warnings": []}
+
+    def step(name: str, fn):
+        if verbose:
+            print(f"  {name}...", end=" ", flush=True)
+        try:
+            value = fn()
+            results["tests_passed"] += 1
+            if verbose:
+                print("ok")
+            return True, value
+        except Exception as e:
+            results["tests_failed"] += 1
+            results["errors"].append(f"{name}: {e}")
+            if verbose:
+                print(f"FAIL ({e})")
+            return False, None
+
+    if verbose:
+        print(f"Running comprehensive tests for {organism}")
+        print("-" * 50)
+
+    ok, _ = step("Configuration", lambda: get_organism_config(organism))
+    if not ok:
+        return results
+
+    step("Genes table", lambda: count_genes(organism))
+
+    def _search():
+        if not search_genes(organism, "KRAS", limit=1):
+            raise AssertionError("no match")
+
+    step("Gene search", _search)
+
+    def _gene_loading():
+        names = get_gene_list(organism, "protein_coding", limit=5)
+        if not names:
+            raise ValueError("no protein-coding genes")
+        return Gene.get(names[0], organism=organism)
+
+    ok, gene = step("Gene loading", _gene_loading)
+    if ok:
+        def _position():
+            if not Gene.from_position(gene.chrm, (1, 10**9), organism=organism):
+                raise ValueError("Gene.from_position returned no hits")
+
+        step("Position lookup", _position)
+
+    def _seqmat():
+        s = SeqMat("ATCGATCGATCG")
+        assert s.complement(copy=True).seq == "TAGCTAGCTAGC"
+        s.apply_mutations([(3, "C", "G")])
+        assert s.seq == "ATGGATCGATCG" and s.mutations
+
+    step("Sequence operations", _seqmat)
+
+    if verbose:
+        print("-" * 50)
+        print(f"Passed: {results['tests_passed']}, failed: {results['tests_failed']}")
+    return results
 
 
 def cmd_setup(args):
     """Setup genomics data for an organism"""
-    from .utils import PrebuiltDataUnavailableError
     try:
-        setup_genomics_data(
+        done = setup_genomics_data(
             basepath=args.path,
             organism=args.organism,
             force=args.force,
             pickup=args.pickup,
             from_prebuilt=not args.build_from_sources,
         )
-        print(f"✅ Successfully set up {args.organism} data in {args.path}")
-    except PrebuiltDataUnavailableError as e:
+        if done:
+            print(f"✅ Set up {args.organism} data in {args.path}")
+        else:
+            print(f"ℹ️  {args.organism} is already set up (or {args.path} is not empty). "
+                  "Use --force to overwrite or --pickup to resume.")
+    except DataUnavailableError as e:
         print(f"❌ {e}")
         sys.exit(1)
     except Exception as e:
@@ -49,24 +128,18 @@ def cmd_list_organisms(args):
     """List supported/configured organisms."""
     print("🌍 Organism Support Status:")
     print("-" * 30)
-    supported = list_supported_organisms()
-    configured = list_available_organisms()
-    organism_names = {}
-    for org in set(supported + configured):
+    configured = set(get_configured_organisms())
+    for org in sorted(set(get_available_organisms()) | configured):
         try:
-            info = get_organism_config_info(org)
-            organism_names[org] = info.get("name", org)
+            name = get_organism_config_info(org).get("name", org)
         except Exception:
-            organism_names[org] = org
-    
-    for org in supported:
-        name = organism_names.get(org, org)
+            name = org
         status = "✅ Configured" if org in configured else "❌ Not configured"
         print(f"{org}: {name} - {status}")
     
     if not configured:
         print("\nTo set up data, run:")
-        print("  seqmat-setup --path /your/data/path --organism hg38")
+        print("  seqmat setup --organism hg38")
 
 
 def cmd_summary(args):
@@ -177,33 +250,6 @@ def cmd_search(args):
         print(f"\n(Showing first {args.limit} results)")
 
 
-def cmd_build_lmdb(args):
-    """Build LMDB database from gene pickle files (requires pip install seqmat[lmdb])"""
-    try:
-        output = build_lmdb(
-            annotations_dir=args.annotations_dir,
-            output_path=args.output,
-            organism=args.organism,
-        )
-        if args.set_config:
-            from .config import load_config, save_config
-            config = load_config()
-            org = args.organism or get_default_organism()
-            if org in config and isinstance(config[org], dict):
-                config[org]["gene_lmdb_path"] = output
-            else:
-                config["gene_lmdb_path"] = output
-            save_config(config)
-            print(f"Config updated: gene_lmdb_path = {output}")
-    except ImportError as e:
-        print(f"LMDB not installed: {e}")
-        print("Install with: pip install seqmat[lmdb]")
-        sys.exit(1)
-    except Exception as e:
-        print(f"Error building LMDB: {e}")
-        sys.exit(1)
-
-
 def cmd_info(args):
     """Show detailed information about an organism"""
     if not args.organism:
@@ -237,7 +283,6 @@ def cmd_info(args):
     
     print("📁 Data Paths:")
     for path_name, path_value in info["paths"].items():
-        from pathlib import Path
         exists = "✅" if Path(path_value).exists() else "❌"
         print(f"  {path_name}: {exists} {path_value}")
 
@@ -301,13 +346,6 @@ def main():
     info_parser = subparsers.add_parser("info", help="Show organism information")
     info_parser.add_argument("--organism", help="Organism to query")
     info_parser.set_defaults(func=cmd_info)
-
-    lmdb_parser = subparsers.add_parser("build-lmdb", help="Build LMDB from gene pickle files (pip install seqmat[lmdb])")
-    lmdb_parser.add_argument("--organism", default=None, help="Organism (default from config)")
-    lmdb_parser.add_argument("--annotations-dir", default=None, help="Annotations dir (default from organism config)")
-    lmdb_parser.add_argument("--output", default=None, help="Output LMDB path (default: <annotations>/genes.lmdb)")
-    lmdb_parser.add_argument("--set-config", action="store_true", help="Update config to use new LMDB")
-    lmdb_parser.set_defaults(func=cmd_build_lmdb)
 
     test_parser = subparsers.add_parser("test", help="Test SeqMat installation and data setup")
     test_parser.add_argument("--organism", help="Organism to test (uses default if not specified)")

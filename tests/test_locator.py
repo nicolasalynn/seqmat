@@ -106,3 +106,38 @@ def test_gene_names_at_position_via_organism(fake_db, tmp_path):
         assert names == ["KRAS"]
         names = gene_names_at_position("chr12", (150, 350))
         assert "KRAS" in names and "FOO" in names
+
+
+def test_sidecar_loads_without_pickle_and_detects_staleness(tmp_path):
+    import os
+    import pickle as _pickle
+    import sqlite3 as _sqlite3
+    from unittest.mock import patch as _patch
+
+    import numpy as _np
+
+    from seqmat import locator
+
+    db = tmp_path / "genes.db"
+    conn = _sqlite3.connect(db)
+    conn.execute("CREATE TABLE genes (gene_name TEXT, gene_id TEXT, biotype TEXT, data BLOB)")
+    rows = [("A", "G1", "pc", {"chrm": "1", "gene_start": 100, "gene_end": 200}),
+            ("", "G2", "pc", {"chrm": "chr1", "gene_start": 150, "gene_end": 400})]
+    conn.executemany("INSERT INTO genes VALUES (?,?,?,?)",
+                     [(n, i, b, _pickle.dumps(d)) for n, i, b, d in rows])
+    conn.commit()
+    conn.close()
+
+    with _patch("seqmat.locator.get_organism_config", return_value={"genes_db": str(db)}):
+        locator._INDEX_CACHE.clear()
+        assert locator.gene_names_at_position("chr1", 160, organism="t") == ["A", "G2"]
+        npz = tmp_path / "gene_locations.npz"
+        with _np.load(npz, allow_pickle=False) as z:   # no object arrays
+            assert z["n::1"].tolist() == ["A", "G2"]
+
+        # make genes.db newer than the sidecar -> rebuilt on next load
+        os.utime(npz, (1, 1))
+        locator._INDEX_CACHE.clear()
+        locator.gene_names_at_position("1", 160, organism="t")
+        assert npz.stat().st_mtime > 1
+    locator._INDEX_CACHE.clear()
