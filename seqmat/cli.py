@@ -6,9 +6,11 @@ import sys
 from pathlib import Path
 
 from .config import (
+    DEFAULT_ORGANISM_DATA,
     get_available_organisms,
     get_configured_organisms,
     get_default_organism,
+    get_data_base,
     get_data_dir,
     get_organism_config,
     get_organism_info as get_organism_config_info,
@@ -299,19 +301,19 @@ def main():
     subparsers = parser.add_subparsers(dest="command", help="Commands")
 
     setup_parser = subparsers.add_parser("setup", help="Set up genomics data")
-    default_data_dir = str(get_data_dir())
+    default_data_dir = str(get_data_base() or get_data_dir())
     setup_parser.add_argument("--path", default=default_data_dir,
                               help=f"Base path for data storage (default: {default_data_dir})")
-    available_organisms = get_available_organisms()
     default_organism = get_default_organism()
-    setup_parser.add_argument("--organism", default=default_organism, choices=available_organisms,
+    # Any supported organism can be set up, not only those already present.
+    setup_parser.add_argument("--organism", default=default_organism, choices=sorted(DEFAULT_ORGANISM_DATA),
                              help=f"Organism to set up (default: {default_organism})")
     setup_parser.add_argument("--force", action="store_true", help="Force overwrite existing data")
     setup_parser.add_argument("--pickup", action="store_true", help="Resume interrupted setup, reuse existing downloaded files")
     setup_parser.add_argument(
         "--build-from-sources",
         action="store_true",
-        help="Build genes.db from GTF/FASTA instead of downloading prebuilt data from S3",
+        help="Build genes.db from GTF/FASTA instead of downloading prebuilt data",
     )
     setup_parser.set_defaults(func=cmd_setup)
 

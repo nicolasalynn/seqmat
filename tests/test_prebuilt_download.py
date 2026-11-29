@@ -64,3 +64,33 @@ def test_checksum_mismatch_rejects_file(server, tmp_path, monkeypatch):
     with pytest.raises(DataUnavailableError, match="Checksum mismatch"):
         download_prebuilt_data("hg38", tmp_path / "out")
     assert not (tmp_path / "out" / "genes.db").exists()
+
+
+def test_stale_config_mirror_does_not_hide_defaults(monkeypatch):
+    # Older versions saved the legacy S3 URL in config.json; it must not replace the defaults.
+    from seqmat import config
+    monkeypatch.delenv("SEQMAT_PREBUILT_DATA_BASE_URL", raising=False)
+    monkeypatch.setattr(config, "load_config", lambda: {"prebuilt_data_base_url": "https://old.example/"})
+    mirrors = config.get_prebuilt_mirrors()
+    assert mirrors[0] == "https://old.example"
+    assert mirrors[1:] == [m.rstrip("/") for m in config._PREBUILT_MIRRORS_DEFAULT]
+
+
+def test_redirecting_mirror_falls_through(server, tmp_path, monkeypatch):
+    # S3 answers a wrong-region request with a bare 301; treat it like a missing mirror.
+    root, url = server
+    _publish(root / "good" / "hg38")
+
+    class Moved(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(301); self.end_headers()
+        log_message = lambda *a, **k: None
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Moved)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        moved = f"http://127.0.0.1:{httpd.server_address[1]}"
+        monkeypatch.setattr("seqmat.download.get_prebuilt_mirrors", lambda: [moved, f"{url}/good"])
+        files = download_prebuilt_data("hg38", tmp_path / "out")
+        assert files["fasta_file"].name == "hg38.fa.gz"
+    finally:
+        httpd.shutdown()

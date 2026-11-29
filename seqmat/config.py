@@ -49,16 +49,17 @@ _PREBUILT_DATA_BASE_URL_DEFAULT = _PREBUILT_MIRRORS_DEFAULT[0]
 def get_prebuilt_mirrors() -> List[str]:
     """Base URLs to try for prebuilt data, in order.
 
-    An explicit override (env ``SEQMAT_PREBUILT_DATA_BASE_URL`` or config
-    ``prebuilt_data_base_url``) replaces the default mirror list entirely.
+    The env var ``SEQMAT_PREBUILT_DATA_BASE_URL`` replaces the list entirely.
+    The config key ``prebuilt_data_base_url`` is tried first, before the defaults:
+    older versions wrote the legacy S3 URL there, and a stale entry must not
+    cut users off from the current mirrors.
     """
     env = (os.environ.get("SEQMAT_PREBUILT_DATA_BASE_URL") or "").strip()
     if env:
         return [env.rstrip("/")]
-    url = (load_config().get("prebuilt_data_base_url") or "").strip()
-    if url:
-        return [url.rstrip("/")]
-    return [m.rstrip("/") for m in _PREBUILT_MIRRORS_DEFAULT]
+    url = (load_config().get("prebuilt_data_base_url") or "").strip().rstrip("/")
+    mirrors = [m.rstrip("/") for m in _PREBUILT_MIRRORS_DEFAULT]
+    return list(dict.fromkeys([url] + mirrors)) if url else mirrors
 
 
 def get_prebuilt_data_base_url() -> str:

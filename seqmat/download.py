@@ -30,6 +30,11 @@ _CHUNK = 1 << 20
 _MISSING = {401, 403, 404}
 
 
+def _mirror_lacks(code: int) -> bool:
+    """HTTP status meaning "this mirror can't serve it" (incl. S3's bare wrong-region 301)."""
+    return code in _MISSING or 300 <= code < 400
+
+
 def download(
     external_url: str,
     local_path: Path,
@@ -144,7 +149,7 @@ def _fetch_manifest(base_url: str, organism: str) -> Optional[Dict[str, Any]]:
         with urlopen(url, timeout=_TIMEOUT) as r:
             return json.loads(r.read())
     except HTTPError as e:
-        if e.code in _MISSING:
+        if _mirror_lacks(e.code):
             return None
         raise
     except (ValueError, OSError) as e:  # bad JSON, network hiccup: fall back to no checksums
@@ -234,7 +239,7 @@ def _download_prebuilt_from(
                 return download_and_ungzip(url, base_path, skip_existing=skip_existing)
             return download(url, base_path, skip_existing=skip_existing, sha256=listed.get(name, {}).get("sha256"))
         except HTTPError as e:
-            if e.code in _MISSING:
+            if _mirror_lacks(e.code):
                 raise DataUnavailableError(f"{url} not found (HTTP {e.code})") from e
             raise
 

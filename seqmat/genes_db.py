@@ -199,7 +199,9 @@ def read_meta(path: Union[str, Path]) -> Dict[str, str]:
     """Return the ``meta`` table ({} for format-1 files)."""
     from contextlib import closing
 
-    with closing(sqlite3.connect(str(path))) as conn:
+    # Read-only: a plain connect() would create an empty genes.db at a wrong path,
+    # which then makes that organism look "available" in SEQMAT_DATA_DIR mode.
+    with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as conn:
         try:
             return dict(conn.execute("SELECT key, value FROM meta"))
         except sqlite3.OperationalError:
